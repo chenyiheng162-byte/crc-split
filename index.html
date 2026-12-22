@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CRC Split — share a bill in Circles</title>
+  <script type="module" crossorigin src="./assets/index-D4Dym8j8.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-D-4svw_7.css">
+</head>
+<body>
+  <main>
+    <header><h1>CRC Split</h1><span id="badge" class="badge">…</span></header>
+    <section id="create" class="card">
+      <p>Paid for dinner or event supplies? Split it in CRC. Friends open one link and pay their share; the list updates from the chain.</p>
+      <form id="create-form">
+        <label>What was it for? <input id="title" maxlength="60" placeholder="Friday pizza" /></label>
+        <label>Total (CRC) <input id="total" inputmode="decimal" required placeholder="120" /></label>
+        <label>People, including you <input id="people" type="number" min="2" max="100" value="4" required /></label>
+        <button type="submit">Create bill link</button>
+      </form>
+    </section>
+    <section id="bill" class="card hidden">
+      <h2 id="bill-title"></h2>
+      <p id="bill-share" class="big"></p>
+      <p class="muted">Money goes to <span id="bill-to" class="mono"></span></p>
+      <button id="pay" type="button" disabled>Pay</button>
+      <button id="signup" type="button" class="secondary hidden">Create a free Circles account</button>
+      <p id="progress" class="muted"></p>
+      <ul id="payers"></ul>
+      <button id="refresh" type="button" class="secondary">Refresh</button>
+      <details id="allow" class="hidden">
+        <summary>A friend cannot pay? Allow their CRC</summary>
+        <p class="muted">Trusting an address means you accept that person's own CRC as payment for 30 days. Only add people you know.</p>
+        <form id="allow-form">
+          <label>Friend's Circles address <input id="friend" maxlength="42" placeholder="0x…" autocomplete="off" /></label>
+          <button id="allow-button" type="submit" class="secondary">Trust for 30 days</button>
+        </form>
+      </details>
+      <details>
+        <summary>Share this bill</summary>
+        <img id="qr" alt="QR code for the bill link" />
+        <input id="link" readonly />
+        <button id="copy" type="button" class="secondary">Copy link</button>
+      </details>
+    </section>
+    <p id="status" class="status hidden" role="status"></p>
+  </main>
+</body>
+</html>
