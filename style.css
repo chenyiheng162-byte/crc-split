@@ -41,3 +41,7 @@ img#qr { display:block; max-width:100%; margin:4px auto 12px; }
 dialog { width:min(360px, calc(100vw - 32px)); padding:16px; border:2px solid #d9a400; border-radius:16px; color:var(--ink); }
 dialog::backdrop { background:#0008; }
 .hidden { display:none !important; }
+#how ol { margin:8px 0; padding-left:20px; }
+#how li { margin:6px 0; }
+.family { margin-top:16px; }
+#how { margin-top:20px; }

@@ -138,6 +138,7 @@ function refreshButtons() {
   $('try').classList.toggle('hidden', Boolean(me));
   $('enter').classList.toggle('hidden', !outside);
   $('create-form').classList.toggle('hidden', outside);
+  $('how').classList.toggle('hidden', !outside);
   $('home').disabled = busy;
   $('line').disabled = busy;
   const unsure = me && bill && myWaiting();
