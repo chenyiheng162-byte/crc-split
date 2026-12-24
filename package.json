@@ -9,6 +9,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "node --experimental-test-module-mocks --test test/*.test.mjs",
+    "test:pages": "vite build && node test/pages.mjs",
     "test:host": "vite build && node test/host.mjs",
     "test:live": "node test/live.mjs"
   },

@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { encodeAbiParameters, encodeEventTopics, parseAbi, decodeFunctionData } from 'viem';
 import { encodeCrcV2TransferData } from '@aboutcircles/sdk-utils';
-import { HUB, splitShare, newBillId, encodeBill, decodeBill, shareLink, annotationText, streamedAmount, collectPayments, reference, trustTx, parseLines, remaining, addPayments, summary, reminder, formatCrc } from '../src/core.js';
+import { HUB, splitShare, newBillId, encodeBill, decodeBill, shareLink, annotationText, streamedAmount, collectPayments, reference, trustTx, parseLines, remaining, addPayments, summary, reminder, formatCrc, isDemoAddress } from '../src/core.js';
+import { pendingStore } from '../src/pending.js';
 
 const A = '0x000000000000000000000000000000000000dEaD';
 const B = '0x1111111111111111111111111111111111111111';
@@ -36,9 +37,9 @@ test('bill payload round-trips both delivery paths', () => {
 });
 test('tampered or junk payloads are rejected', () => {
   const enc = (o) => Buffer.from(JSON.stringify(o)).toString('base64');
-  const good = { v: 1, to: A, a: '1', n: 2, id: bill.id, t: '' };
+  const good = { v: 1, to: A, a: '10000000000000000', n: 2, id: bill.id, t: '' };
   assert.ok(decodeBill(enc(good)));
-  for (const bad of [{ to: 'nope' }, { a: '-5' }, { a: '0' }, { a: '9'.repeat(31) }, { id: 'zz' }, { n: 1 }, { v: 2 }, { t: 7 }])
+  for (const bad of [{ to: 'nope' }, { a: '-5' }, { a: '0' }, { a: '1' }, { a: '10000000000000001' }, { a: '9'.repeat(31) }, { id: 'zz' }, { n: 1 }, { v: 2 }, { t: 7 }])
     assert.equal(decodeBill(enc({ ...good, ...bad })), null, JSON.stringify(bad));
   assert.equal(decodeBill('%%%'), null);
   assert.equal(decodeBill('x'.repeat(3000)), null);
@@ -59,7 +60,23 @@ test('payments: full, partial, split payments, duplicates, forged notes', async 
   const receipts = { t1: receipt(B, A, [20n * E18]), t2: receipt(B, A, [10n * E18]), t3: receipt(C, A, [1n * E18]), t4: { status: 'success', logs: [] } };
   const rows = [row(B, 't1'), row(B, 't1'), row(B, 't2'), row(C, 't3'), row(C, 't4'), row(C, 't3', 'split:other'), row(A, 't1')];
   const out = await collectPayments(bill, rows, async (h) => receipts[h]);
-  assert.deepEqual(out.map((p) => [p.from, p.amount, p.full]), [[B, 30n * E18, true], [C, E18, false]]);
+  // t3 carries a second note for another bill, so its single stream is not counted for either.
+  assert.deepEqual(out.map((p) => [p.from, p.amount, p.full]), [[B, 30n * E18, true]]);
+});
+test('one transaction with several notes or streams never settles two bills', async () => {
+  const other = { ...bill, id: 'ffffffffffffffff' };
+  const two = receipt(B, A, [30n * E18]);
+  two.logs.push(...receipt(B, A, [1n]).logs);
+  const rows = [row(B, 't1'), row(B, 't1', reference(other.id)), row(C, 't2')];
+  const receipts = { t1: two, t2: { ...two, logs: two.logs.map((l, i) => ({ ...receipt(C, A, [i ? 1n : 30n * E18]).logs[0] })) } };
+  for (const b of [bill, other]) {
+    const unclear = [];
+    assert.deepEqual(await collectPayments(b, rows, async (h) => receipts[h], unclear), []);
+    assert.equal(unclear.length, b === bill ? 2 : 1);
+  }
+  // An empty note next to the real one is not a second bill.
+  const ok = await collectPayments(bill, [row(B, 't3'), { ...row(B, 't3'), data: '0x' }], async () => receipt(B, A, [30n * E18]));
+  assert.equal(ok[0].full, true);
 });
 test('trust call targets the Hub with a 30 day expiry and rejects bad addresses', () => {
   const tx = trustTx(A, B, 1000);
@@ -81,8 +98,9 @@ test('uneven bill round-trips and tampered lines are rejected', () => {
   assert.deepEqual(decodeBill(encodeBill(uneven)), uneven);
   assert.deepEqual(decodeBill(atob(encodeBill(uneven)), true), uneven);
   const enc = (l) => Buffer.from(JSON.stringify({ v: 2, to: A, l, id: bill.id, t: '' })).toString('base64');
-  assert.ok(decodeBill(enc([['Ana', '1']])));
-  for (const l of [[], 'x', [['Ana', 1]], [['Ana', '0']], [['', '1']], [['Ana', '-1']], [[5, '1']], [null], Array(13).fill(['a', '1'])]) assert.equal(decodeBill(enc(l)), null, JSON.stringify(l));
+  assert.ok(decodeBill(enc([['Ana', '10000000000000000']])));
+  assert.equal(decodeBill(enc([['Ana', '1']])), null);
+  for (const l of [[], 'x', [['Ana', 1]], [['Ana', '0']], [['', '1']], [['Ana', '-1']], [[5, '1']], [null], Array.from({ length: 13 }, (_, i) => [`p${i}`, String(E18)]), [['Ana', String(E18)], ['ana', String(E18)]], [['Ana', String(E18)], ['Ana\u200d', String(E18)]], [['Ana\u202e', String(E18)]]]) assert.equal(decodeBill(enc(l)), null, JSON.stringify(l));
 });
 test('uneven payments are matched per line, whoever pays', async () => {
   const receipts = { t1: receipt(B, A, [12n * E18]), t2: receipt(C, A, [10n * E18]), t3: receipt(B, A, [5n * E18]), t4: receipt(C, A, [E18]) };
@@ -113,4 +131,53 @@ test('an odd partial payment leaves a remainder the SDK can settle exactly', () 
   assert.equal(remaining(b, pay(3333333333333333333n), from), 667n * 10n ** 16n);
   assert.equal(remaining(b, pay(10n * 10n ** 18n - 5n), from), 0n);
   assert.equal(formatCrc(3333333333333333333n), '3.333333');
+});
+
+test('a link made by the first published version still opens with the same amounts', () => {
+  // Produced with src/core.js of commit b7f5d5e (version 0.1): 100 CRC, 3 people.
+  const link = 'https://circles.gnosis.io/playground?url=https%3A%2F%2Fchenyiheng162-byte.github.io%2Fcrc-split%2F%3Fdata%3DeyJ2IjoxLCJ0byI6IjB4MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwZEVhRCIsImEiOiIzMzM0MDAwMDAwMDAwMDAwMDAwMCIsIm4iOjMsImlkIjoiMDEyMzQ1Njc4OWFiY2RlZiIsInQiOiLmmZrppa0gcGl6emEifQ%253D%253D';
+  const data = new URL(new URL(link).searchParams.get('url')).searchParams.get('data');
+  const old = { to: A, share: 3334n * 10n ** 16n, people: 3, id: bill.id, title: '晚饭 pizza' };
+  assert.deepEqual(decodeBill(data), old);
+  assert.deepEqual(decodeBill(atob(data), true), old);
+  assert.equal(shareLink('https://chenyiheng162-byte.github.io/crc-split/', old), link);
+  assert.equal(reference(old.id), 'split:0123456789abcdef');
+});
+test('people with the same name are refused, also with hidden characters', () => {
+  assert.throws(() => parseLines('Ana 1\nAna 2'), /listed twice.*Ana B/);
+  assert.throws(() => parseLines('Ana 1\nA\u200bna 2'), /listed twice/);
+  assert.throws(() => parseLines('Ana 1\nＡna 2'), /listed twice/);
+  assert.equal(parseLines('Ana 1\nAna B 2').length, 2);
+  assert.equal(parseLines('\u202eAna 1')[0].name, 'Ana');
+});
+test('total accepts a decimal comma, but not a thousands comma', () => {
+  assert.equal(splitShare('12,50', 2), 625n * 10n ** 16n);
+  assert.throws(() => splitShare('1,500', 2));
+});
+test('more payers than expected do not show as "3 of 1 paid"', () => {
+  const list = [B, C, A].map((from) => ({ from, line: null, full: true, amount: bill.share }));
+  assert.equal(summary({ ...bill, people: 2 }, list).paid, 1);
+});
+test('demo accounts are recognised, real ones are not', () => {
+  assert.equal(isDemoAddress('0xDe30000000000000000000000000000000000001'), true);
+  assert.equal(isDemoAddress(A), false);
+});
+test('a sent payment survives closing the page, and damaged storage is ignored', () => {
+  const data = new Map();
+  const storage = { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => data.set(k, v) };
+  const p = { bill: bill.id, from: B, to: A, line: 0, hash: '0xaa', at: 1 };
+  pendingStore(storage).add(p);
+  const reopened = pendingStore(storage);
+  assert.deepEqual(reopened.find(bill.id, B), p);
+  assert.equal(reopened.find(bill.id, C), undefined);
+  reopened.drop(['0xaa']);
+  assert.equal(pendingStore(storage).find(bill.id, B), undefined);
+  for (const junk of ['nope', '{}', '[null,{"hash":"x"},{"hash":"0xaa","bill":1}]']) {
+    data.set('crc-split:pending', junk);
+    assert.equal(pendingStore(storage).find(bill.id, B), undefined, junk);
+  }
+  const blocked = pendingStore({ getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); } });
+  blocked.add(p);
+  assert.deepEqual(blocked.find(bill.id, B), p);
+  pendingStore(null).add(p);
 });

@@ -32,17 +32,41 @@ export async function waitReceipt(hash) {
   return client.waitForTransactionReceipt({ hash, timeout: 90_000 });
 }
 
-export async function payments(bill, maxPages = 5) {
-  const rows = [];
-  let cursor = null;
-  let truncated = false;
-  for (let i = 0; i < maxPages; i++) {
-    const page = await rpc.transaction.getTransferData(bill.to, 'received', null, null, null, 100, cursor);
-    rows.push(...page.results);
-    truncated = page.hasMore;
-    if (!page.hasMore) break;
-    cursor = page.nextCursor;
+/** false = the node has never seen this transaction, null = could not ask. */
+export async function txKnown(hash) {
+  try {
+    await client.getTransaction({ hash });
+    return true;
+  } catch (e) {
+    return e?.name === 'TransactionNotFoundError' ? false : null;
   }
-  const list = await collectPayments(bill, rows, (hash) => client.getTransactionReceipt({ hash }));
-  return { list, truncated };
+}
+
+const receipts = new Map(); // receipts of mined transactions do not change
+async function getReceipt(hash) {
+  if (!receipts.has(hash)) receipts.set(hash, await client.getTransactionReceipt({ hash }));
+  return receipts.get(hash);
+}
+
+/**
+ * Payments for a bill, from the organizer's recent annotated transfers. When there are more than fit in
+ * `maxPages`, the history of `payer` is read as well, so their own older payment is never missed.
+ */
+export async function payments(bill, payer = null, maxPages = 5) {
+  const read = async (from) => {
+    const rows = [];
+    let cursor = null;
+    for (let i = 0; i < maxPages; i++) {
+      const page = await rpc.transaction.getTransferData(bill.to, 'received', from, null, null, 100, cursor);
+      rows.push(...page.results);
+      if (!page.hasMore) return { rows, truncated: false };
+      cursor = page.nextCursor;
+    }
+    return { rows, truncated: true };
+  };
+  const { rows, truncated } = await read(null);
+  if (truncated && payer) rows.push(...(await read(payer)).rows);
+  const unclear = [];
+  const list = await collectPayments(bill, rows, getReceipt, unclear);
+  return { list, truncated, unclear };
 }

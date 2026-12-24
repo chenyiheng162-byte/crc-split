@@ -19,16 +19,17 @@ const copied = [];
 for (const [k, value] of Object.entries({ window, document: window.document, location: window.location, localStorage: window.localStorage, Option, navigator: { clipboard: { writeText: async (t) => copied.push(t) } } }))
   Object.defineProperty(globalThis, k, { value, configurable: true });
 
-let setWallet, openLink, chainRows = [], chainDown = false, moved = 0n, onRead = null, slow = false;
+let setWallet, openLink, chainRows = [], chainDown = false, moved = 0n, onRead = null, slow = false, unclear = [], known = true, inHost = true;
 const sent = [];
 mock.module('@aboutcircles/miniapp-sdk', { namedExports: {
-  onWalletChange: (f) => { setWallet = f; }, onAppData: (f) => { openLink = f; }, isMiniappMode: () => true,
+  onWalletChange: (f) => { setWallet = f; }, onAppData: (f) => { openLink = f; }, isMiniappMode: () => inHost,
   requestCreateAccount: async () => {}, sendTransactions: async (txs) => { sent.push(txs[0]); return ['0xaa']; } } });
 mock.module('../src/chain.js', { namedExports: {
   profileName: async () => null,
-  payments: async (b) => { if (chainDown) throw new Error('down'); onRead?.(); return { list: addPayments(b, [], chainRows), truncated: false }; },
+  payments: async (b) => { if (chainDown) throw new Error('down'); onRead?.(); return { list: addPayments(b, [], chainRows), truncated: false, unclear }; },
   buildPayment: async (from, b, amount, line) => { moved = amount; return [{ from, amount, line }]; },
-  waitReceipt: async () => { if (slow) throw new Error('Timed out'); return { transactionHash: '0xaa' }; } } });
+  waitReceipt: async () => { if (slow) throw new Error('Timed out'); return { transactionHash: '0xaa' }; },
+  txKnown: async () => known } });
 const core = await import('../src/core.js');
 mock.module('../src/core.js', { namedExports: { ...core, streamedAmount: () => moved } });
 console.error = () => {};
@@ -86,6 +87,7 @@ test('equal bill asks only for the rest, and stays closed while the chain cannot
   chainDown = true; openLink(atob(equal)); await settle();
   assert.equal($('pay').disabled, true);
   assert.match($('progress').textContent, /Could not read the chain/);
+  assert.equal($('pay').textContent, 'Press Refresh before you pay');
 });
 test('changing the name or the bill while a payment is prepared never mixes up amounts', async () => {
   chainDown = false; chainRows = [];
@@ -116,4 +118,76 @@ test('a payment whose confirmation timed out is checked again, not sent again', 
   $('pay').click(); await settle();
   assert.equal(sent.length, before + 1);
   assert.equal($('pay').textContent, 'Paid ✓');
+});
+test('an unconfirmed payment is remembered on the device, and given up only when the network never saw it', async () => {
+  chainRows = []; slow = true;
+  openLink(atob(core.encodeBill({ ...decodeBill(equal), id: '00000000000000b2' }))); await settle();
+  $('pay').click(); await settle();
+  const before = sent.length;
+  const kept = JSON.parse(localStorage.getItem('crc-split:pending'));
+  assert.deepEqual(kept.map((p) => [p.bill, p.from, p.hash]), [['00000000000000b2', BEN, '0xaa']]);
+  assert.equal($('pay').textContent, 'Check my last payment');
+  const now = Date.now;
+  known = false;
+  $('pay').click(); await settle();
+  assert.match($('status').textContent, /not confirmed yet/); // unknown, but too early to give up
+  Date.now = () => now() + 31 * 60_000;
+  known = null;
+  $('pay').click(); await settle();
+  assert.match($('status').textContent, /not confirmed yet/); // the node could not be asked
+  known = false;
+  $('pay').click(); await settle();
+  Date.now = now;
+  assert.match($('status').textContent, /does not know your last payment/);
+  assert.equal(sent.length, before);
+  assert.equal($('pay').textContent, 'Pay 10 CRC');
+  assert.equal(localStorage.getItem('crc-split:pending'), '[]');
+  slow = false; known = true;
+});
+test('when the open amount changes after the button was shown, nothing is sent until the payer agrees', async () => {
+  openLink(atob(core.encodeBill({ ...decodeBill(equal), id: '00000000000000b3' }))); await settle();
+  assert.equal($('pay').textContent, 'Pay 10 CRC');
+  const before = sent.length;
+  chainRows = [{ from: BEN, line: null, amount: 4n * E18, tx: '0x03' }];
+  $('pay').click(); await settle();
+  assert.equal(sent.length, before);
+  assert.match($('status').textContent, /now 6 CRC\. Nothing was sent/);
+  $('pay').click(); await settle();
+  assert.equal(sent.at(-1).amount, 6n * E18);
+  chainRows = [];
+});
+test('a transaction with several notes is shown as not counted', async () => {
+  unclear = [{ from: BEN, tx: '0x09' }];
+  openLink(atob(core.encodeBill({ ...decodeBill(equal), id: '00000000000000b4' }))); await settle();
+  assert.match($('payers').textContent, /Not counted: 0x1111…1111/);
+  assert.equal($('pay').textContent, 'Pay 10 CRC');
+  unclear = [];
+});
+test('opening your own bill from its link lists it, and you can go back and start another', async () => {
+  openLink(atob(equal)); await settle();
+  localStorage.clear();
+  setWallet(ORG); await settle();
+  assert.equal($('share').classList.contains('hidden'), false);
+  $('home').click();
+  assert.ok($('bill').classList.contains('hidden'));
+  assert.equal($('recent-list').textContent, 'Pizza');
+  $('mode').value = 'equal'; $('total').value = '10'; $('people').value = '3'; fire($('create-form'), 'input');
+  assert.equal($('preview').textContent, '2 to pay, 3.34 CRC each, rounded up to 0.01.');
+  $('total').value = '9'; fire($('create-form'), 'input');
+  assert.equal($('preview').textContent, '2 to pay, 3 CRC each.');
+});
+test('demo bills and broken links are refused, and a plain browser tab gets a way into Circles', async () => {
+  openLink(atob(core.encodeBill({ ...decodeBill(equal), to: '0xde30000000000000000000000000000000000001' })));
+  assert.match($('status').textContent, /made in the demo/);
+  openLink('junk');
+  assert.match($('status').textContent, /not valid/);
+  assert.ok($('bill').classList.contains('hidden'));
+  inHost = false; setWallet(null); openLink(atob(equal)); await settle();
+  assert.ok($('pay').classList.contains('hidden'));
+  assert.equal($('open').classList.contains('hidden'), false);
+  assert.match($('open').href, /^https:\/\/circles\.gnosis\.io\/playground\?url=/);
+  assert.equal($('try').classList.contains('hidden'), false);
+  assert.ok($('create-form').classList.contains('hidden'));
+  assert.equal($('enter').href, 'https://circles.gnosis.io/playground?url=https%3A%2F%2Fapp.example%2F');
+  inHost = true;
 });

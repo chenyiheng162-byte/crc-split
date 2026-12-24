@@ -1,47 +1,24 @@
 // Browser test against a mock Circles host (same postMessage protocol). Headless Chrome, nothing is signed or sent.
 // Run after `npm run build`. Needs Google Chrome; override the path with CHROME=...
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
-import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, extname } from 'node:path';
 import { createPublicClient, http, parseAbiItem } from 'viem';
 import { gnosis } from 'viem/chains';
 import { HUB, decodeBill } from '../src/core.js';
 import { buildPayment } from '../src/chain.js';
+import { openChrome, problems, serve } from './chrome.mjs';
 
-const dist = new URL('../dist/', import.meta.url).pathname;
-const types = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html' };
-const server = createServer((req, res) => {
-  const path = new URL(req.url, 'http://x').pathname;
-  try {
-    if (path === '/host') {
-      res.setHeader('content-type', 'text/html');
-      return res.end(`<!doctype html><body style="margin:0"><iframe id="f" style="width:100%;height:100vh;border:0"></iframe><script>
-        const q = new URLSearchParams(location.search); window.sent = [];
-        const f = document.getElementById('f');
-        addEventListener('message', (e) => {
-          const d = e.data, post = (m) => e.source.postMessage(m, '*');
-          if (d.type === 'request_address') post(q.get('me') ? { type: 'wallet_connected', address: q.get('me') } : { type: 'wallet_disconnected' });
-          if (d.type === 'send_transactions') { sent.push(d.transactions); post({ type: 'tx_rejected', reason: 'mock host: rejected', requestId: d.requestId }); }
-          if (d.type === 'request_create_account') { window.signupAsked = true; post({ type: 'auth_rejected', reason: 'mock host: closed', requestId: d.requestId }); }
-        });
-        f.src = '/' + (q.get('data') ? '?data=' + encodeURIComponent(q.get('data')) : '');
-      </script>`);
-    }
-    const file = join(dist, path === '/' ? 'index.html' : path);
-    if (!file.startsWith(dist)) throw new Error('outside dist');
-    const body = readFileSync(file);
-    res.setHeader('content-type', types[extname(file)] || 'application/octet-stream');
-    res.end(body);
-  } catch {
-    res.statusCode = 404;
-    res.end();
-  }
-});
-await new Promise((r) => server.listen(0, '127.0.0.1', r));
-const base = `http://127.0.0.1:${server.address().port}`;
+const server = await serve(`<!doctype html><meta name="viewport" content="width=device-width"><body style="margin:0"><iframe id="f" style="width:100%;height:100vh;border:0;display:block"></iframe><script>
+  const q = new URLSearchParams(location.search); window.sent = [];
+  const f = document.getElementById('f');
+  addEventListener('message', (e) => {
+    const d = e.data, post = (m) => e.source.postMessage(m, '*');
+    if (d.type === 'request_address') post(q.get('me') ? { type: 'wallet_connected', address: q.get('me') } : { type: 'wallet_disconnected' });
+    if (d.type === 'send_transactions') { sent.push(d.transactions); post({ type: 'tx_rejected', reason: 'mock host: rejected', requestId: d.requestId }); }
+    if (d.type === 'request_create_account') { window.signupAsked = true; post({ type: 'auth_rejected', reason: 'mock host: closed', requestId: d.requestId }); }
+  });
+  f.src = '/' + (q.get('data') ? '?data=' + encodeURIComponent(q.get('data')) : '');
+</script>`);
+const { base } = server;
 
 // Pick a real payer/payee pair that the pathfinder can currently serve.
 const client = createPublicClient({ chain: gnosis, transport: http('https://rpc.aboutcircles.com/') });
@@ -55,37 +32,26 @@ for (const l of logs.slice(-80).reverse()) {
 }
 assert.ok(pair, 'no live payer/payee pair found');
 
-const profile = mkdtempSync(join(tmpdir(), 'crc-split-'));
-const chrome = spawn(process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  ['--headless=new', '--disable-gpu', '--mute-audio', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--window-size=420,900', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
-let ws;
+const chrome = await openChrome();
+const { cdp, run } = chrome;
 try {
-  const port = await new Promise((resolve, reject) => {
-    let err = '';
-    chrome.stderr.on('data', (d) => { err += d; const m = /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/.exec(err); if (m) resolve(m[1]); });
-    chrome.on('exit', () => reject(new Error(err)));
-  });
-  const [target] = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).filter((t) => t.type === 'page');
-  ws = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((r) => (ws.onopen = r));
-  let id = 0;
-  const waiting = new Map();
-  ws.onmessage = (e) => { const m = JSON.parse(e.data); waiting.get(m.id)?.(m); };
-  const cdp = (method, params = {}) => new Promise((r) => { waiting.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
-  const run = async (expr) => (await cdp('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true })).result.result.value;
   const app = (body) => run(`(() => { const d = document.getElementById('f').contentDocument; const $ = (i) => d.getElementById(i); ${body} })()`);
   const until = async (body, label) => {
     for (let i = 0; i < 150; i++) { if (await app(body).catch(() => false)) return; await new Promise((r) => setTimeout(r, 200)); }
     throw new Error(`timeout: ${label} | status: ${await app(`return $('status')?.textContent`)}`);
   };
-  await cdp('Emulation.setDeviceMetricsOverride', { width: 420, height: 900, deviceScaleFactor: 2, mobile: false });
   const open = async (q) => {
     await cdp('Page.navigate', { url: `${base}/host?${new URLSearchParams(q)}` });
     await new Promise((r) => setTimeout(r, 800));
   };
   // Screenshots are published, so hide the real account behind the test pair.
-  const shot = async (name) => app(`$('bill-to').textContent = 'Organizer (example account)'; $('badge').textContent = '0x1234…abcd';`).then(() => snap(name));
-  const snap = async (name) => writeFileSync(new URL(`../screenshots/${name}.png`, import.meta.url), Buffer.from((await cdp('Page.captureScreenshot')).result.data, 'base64'));
+  const shot = async (name) => {
+    await app(`$('bill-name').textContent = 'Organizer'; $('bill-name').classList.remove('hidden'); $('bill-to').textContent = '0x1234000000000000000000000000000000abcdef';
+      if ($('badge').textContent.startsWith('0x')) $('badge').textContent = '0x1234…cdef'; $('status').textContent = $('status').textContent.replace(/0x[0-9a-fA-F]{40}/g, '0x1234000000000000000000000000000000abcdef').replace(/0x[0-9a-fA-F]{4}…[0-9a-fA-F]{4}/g, '0x1234…cdef');`);
+    assert.equal(await run(`document.getElementById('f').contentWindow.innerWidth`), 375);
+    assert.deepEqual(await run(`(${problems})(document.getElementById('f').contentWindow)`), [], `layout of ${name}`);
+    await chrome.shot(name);
+  };
 
   await open({ me: pair.to });
   await until(`return !$('badge').textContent.includes('…') || $('badge').textContent.startsWith('0x')`, 'wallet');
@@ -94,7 +60,7 @@ try {
   assert.equal(await app(`return $('bill-share').textContent`), '0.01 CRC each · 3 to pay');
   assert.equal(await app(`return $('pay').classList.contains('hidden') && !$('allow').classList.contains('hidden')`), true);
   console.log('ok organizer creates a bill and sees the allow-a-friend panel');
-  await shot('home');
+  await shot('host-1-organizer');
   const link = await app(`return $('link').value`);
   await app(`$('friend').value = '${pair.from}'; $('allow-form').requestSubmit();`);
   await until(`return $('status').textContent.includes('mock host: rejected')`, 'trust request');
@@ -107,7 +73,7 @@ try {
   await open({ me: pair.from, data });
   await until(`return $('pay').textContent === 'Pay 0.01 CRC' && !$('pay').disabled`, 'payer view');
   await until(`return $('progress').textContent.includes('shares paid')`, 'payments read');
-  await shot('bill');
+  await shot('host-2-payer');
   await app(`$('pay').click()`);
   await until(`return $('status').textContent.includes('mock host: rejected')`, 'payment request');
   const pay = await run('window.sent.at(-1)');
@@ -127,7 +93,7 @@ try {
   await until(`return $('pay').textContent === 'Pick your name first' && $('pay').disabled`, 'name needed');
   await app(`$('line').value = '0'; $('line').dispatchEvent(new Event('change'));`);
   assert.equal(await app(`return $('pay').textContent`), 'Pay 0.01 CRC');
-  await shot('uneven');
+  await shot('host-3-pick-a-name');
   await app(`$('pay').click()`);
   await until(`return $('status').textContent.includes('mock host: rejected')`, 'uneven payment request');
   const pay2 = await run('window.sent.at(-1)');
@@ -142,18 +108,17 @@ try {
   await until(`return $('status').className.includes('error')`, 'no-path error');
   console.log('stranger error:', await app(`return $('status').textContent`));
   assert.ok((await app(`return $('status').textContent`)).includes('allow your address'));
+  await shot('host-4-no-trust-path');
   console.log('ok a payer without a trust path is told what to do');
 
   await open({ data });
   await until(`return !$('signup').classList.contains('hidden')`, 'signup button');
+  await shot('host-5-signed-out');
   await app(`$('signup').click()`);
   await until(`return $('status').textContent.includes('mock host: closed')`, 'signup request');
   assert.equal(await run('window.signupAsked'), true);
   console.log('ok signed-out visitor can ask the host to create an account');
 } finally {
-  ws?.close();
-  chrome.kill();
+  await chrome.close();
   server.close();
-  await new Promise((r) => setTimeout(r, 500));
-  rmSync(profile, { recursive: true, force: true });
 }

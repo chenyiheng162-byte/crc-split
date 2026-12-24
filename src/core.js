@@ -21,7 +21,7 @@ export function trustTx(me, friend, nowSeconds = Math.floor(Date.now() / 1000)) 
 export function splitShare(totalText, people) {
   const n = Number(people);
   if (!Number.isInteger(n) || n < 2 || n > 100) throw new Error('People must be a whole number from 2 to 100');
-  const t = String(totalText).trim();
+  const t = String(totalText).trim().replace(/,(?=\d{1,2}$)/, '.');
   if (!/^\d{1,7}(\.\d{1,2})?$/.test(t)) throw new Error('Total must be a positive number with at most 2 decimals');
   const total = parseUnits(t, 18);
   if (total <= 0n || total > MAX_CRC) throw new Error('Total is out of range');
@@ -31,6 +31,11 @@ export function splitShare(totalText, people) {
 
 export const MAX_LINES = 12;
 const MAX_NAME = 20;
+
+// Control, zero-width and text-direction characters can make two names look the same or reorder the line.
+const INVISIBLE = /[\p{Cc}\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\ufeff]/gu;
+const cleanText = (s) => s.normalize('NFC').replace(INVISIBLE, '').replace(/\s+/g, ' ').trim();
+const nameKey = (name) => name.normalize('NFKC').replace(/\p{Cf}/gu, '').toLowerCase();
 
 /**
  * Parses "Name amount" lines for a bill where people owe different amounts.
@@ -44,11 +49,11 @@ export function parseLines(text) {
   return rows.map((row) => {
     const m = /^(.+?)\s*[\s:=]\s*(\d{1,7}(?:[.,]\d{1,2})?)$/.exec(row);
     if (!m) throw new Error(`Cannot read "${row.slice(0, 40)}". Write a name, a space, then the amount`);
-    const name = m[1].replace(/[\s,;:=-]+$/, '');
+    const name = cleanText(m[1]).replace(/[\s,;:=-]+$/, '');
     if (!name || /(^|\s)\d[\d.,]*$/.test(name)) throw new Error(`"${row.slice(0, 40)}" is ambiguous. Write a name, then one amount without spaces`);
     if (name.length > MAX_NAME) throw new Error(`Name is too long (${MAX_NAME} characters at most): ${name.slice(0, 30)}`);
-    if (used.has(name.toLowerCase())) throw new Error(`"${name}" is listed twice`);
-    used.add(name.toLowerCase());
+    if (used.has(nameKey(name))) throw new Error(`"${name}" is listed twice. Add an initial so people can tell them apart, for example "${name.slice(0, 12)} B"`);
+    used.add(nameKey(name));
     const amount = parseUnits(m[2].replace(',', '.'), 18);
     if (amount <= 0n || amount > MAX_CRC) throw new Error(`Amount for ${name} is out of range`);
     return { name, amount };
@@ -81,6 +86,17 @@ export function encodeBill(bill) {
   return toB64(JSON.stringify({ v: 1, to: bill.to, a: bill.share.toString(), n: bill.people, id: bill.id, t: bill.title }));
 }
 
+/** Made-up accounts of the demo start with 0xde30 and 30 zeros. A real wallet must never be asked to pay one. */
+export const isDemoAddress = (address) => /^0xde300{30}/i.test(address);
+
+/** An amount this app can create: whole cents, so it can be paid exactly and never counts as settled at zero. */
+function linkAmount(text) {
+  if (typeof text !== 'string' || !/^\d{1,30}$/.test(text)) throw new Error('bad amount');
+  const amount = BigInt(text);
+  if (amount <= 0n || amount > MAX_CRC || amount % CENT) throw new Error('bad amount');
+  return amount;
+}
+
 /** Parses untrusted link data. `decoded` = the host already base64-decoded it. Returns null if invalid. */
 export function decodeBill(raw, decoded = false) {
   try {
@@ -89,19 +105,16 @@ export function decodeBill(raw, decoded = false) {
     if (!isAddress(o?.to) || !/^[0-9a-f]{16}$/.test(o.id) || typeof o.t !== 'string') return null;
     if (o.v === 2) {
       if (!Array.isArray(o.l) || o.l.length < 1 || o.l.length > MAX_LINES) return null;
+      const used = new Set();
       const lines = o.l.map(([name, a]) => {
-        if (typeof name !== 'string' || !name || name.length > MAX_NAME || typeof a !== 'string' || !/^\d{1,30}$/.test(a)) throw new Error('bad line');
-        const amount = BigInt(a);
-        if (amount <= 0n || amount > MAX_CRC) throw new Error('bad amount');
-        return { name, amount };
+        if (typeof name !== 'string' || !name || name.length > MAX_NAME || name !== cleanText(name) || used.has(nameKey(name))) throw new Error('bad name');
+        used.add(nameKey(name));
+        return { name, amount: linkAmount(a) };
       });
-      return { to: getAddress(o.to), lines, id: o.id, title: o.t.slice(0, 60) };
+      return { to: getAddress(o.to), lines, id: o.id, title: cleanText(o.t).slice(0, 60) };
     }
-    if (o.v !== 1 || !/^\d{1,30}$/.test(o.a)) return null;
-    const share = BigInt(o.a);
-    if (share <= 0n || share > MAX_CRC) return null;
-    if (!Number.isInteger(o.n) || o.n < 2 || o.n > 100) return null;
-    return { to: getAddress(o.to), share, people: o.n, id: o.id, title: o.t.slice(0, 60) };
+    if (o.v !== 1 || !Number.isInteger(o.n) || o.n < 2 || o.n > 100) return null;
+    return { to: getAddress(o.to), share: linkAmount(o.a), people: o.n, id: o.id, title: cleanText(o.t).slice(0, 60) };
   } catch {
     return null;
   }
@@ -122,39 +135,51 @@ export function annotationText(hex) {
 
 const hubEvents = parseAbi(['event StreamCompleted(address indexed operator, address indexed from, address indexed to, uint256[] ids, uint256[] amounts)']);
 
-/** CRC that actually moved from `from` to `to` in this receipt, according to the Hub contract. */
-export function streamedAmount(receipt, from, to) {
-  if (receipt?.status !== 'success') return 0n;
-  let sum = 0n;
+/** Amount of each stream from `from` to `to` in this receipt, according to the Hub contract. */
+function streams(receipt, from, to) {
+  if (receipt?.status !== 'success') return [];
+  const found = [];
   for (const log of receipt.logs) {
     if (log.address.toLowerCase() !== HUB.toLowerCase()) continue;
     let ev;
     try { ev = decodeEventLog({ abi: hubEvents, data: log.data, topics: log.topics }); } catch { continue; }
     const a = ev.args;
     if (a.from.toLowerCase() !== from.toLowerCase() || a.to.toLowerCase() !== to.toLowerCase()) continue;
-    for (const v of a.amounts) sum += v;
+    found.push(a.amounts.reduce((sum, v) => sum + v, 0n));
   }
-  return sum;
+  return found;
 }
+
+/** CRC that actually moved from `from` to `to` in this receipt. */
+export const streamedAmount = (receipt, from, to) => streams(receipt, from, to).reduce((sum, v) => sum + v, 0n);
 
 /**
  * Matches annotation rows to real on-chain amounts. The annotation only finds candidate
  * transactions; money is counted from the Hub event, so a fake note cannot mark anyone paid.
+ *
+ * The event does not say which note belongs to which stream. This app sends one stream with one note,
+ * so a transaction with several is not counted (one payment could settle two bills). It goes to `unclear`.
  */
-export async function collectPayments(bill, rows, getReceipt) {
-  const seen = new Set();
-  const found = [];
+export async function collectPayments(bill, rows, getReceipt, unclear = []) {
+  const groups = new Map();
   for (const r of rows) {
-    const line = noteLine(bill, annotationText(r.data));
-    if (line === undefined) continue;
     if (r.to.toLowerCase() !== bill.to.toLowerCase() || r.from.toLowerCase() === bill.to.toLowerCase()) continue;
     const key = `${r.transactionHash}:${r.from.toLowerCase()}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const amount = streamedAmount(await getReceipt(r.transactionHash), r.from, bill.to);
-    if (amount > 0n) found.push({ from: getAddress(r.from), line, amount, tx: r.transactionHash });
+    const g = groups.get(key) ?? { from: r.from, tx: r.transactionHash, notes: new Set() };
+    if (r.data && r.data !== '0x') g.notes.add(r.data);
+    groups.set(key, g);
   }
-  return addPayments(bill, [], found);
+  const wanted = [...groups.values()].filter((g) => [...g.notes].some((n) => noteLine(bill, annotationText(n)) !== undefined));
+  const found = [];
+  for (let i = 0; i < wanted.length; i += 8) {
+    await Promise.all(wanted.slice(i, i + 8).map(async (g, k) => {
+      const moved = streams(await getReceipt(g.tx), g.from, bill.to);
+      if (!moved.length) return;
+      if (moved.length > 1 || g.notes.size > 1) unclear.push({ from: getAddress(g.from), tx: g.tx });
+      else if (moved[0] > 0n) found[i + k] = { from: getAddress(g.from), line: noteLine(bill, annotationText([...g.notes][0])), amount: moved[0], tx: g.tx };
+    }));
+  }
+  return addPayments(bill, [], found.filter(Boolean));
 }
 
 /** Adds single payments to a list, grouped by payer and line, and marks what is settled. */
@@ -182,9 +207,10 @@ export function remaining(bill, list, payer, line = null) {
 }
 
 export function summary(bill, list) {
-  if (!bill.lines) return { paid: list.filter((p) => p.full).length, total: bill.people - 1, open: [] };
+  const total = bill.lines ? bill.lines.length : bill.people - 1;
+  if (!bill.lines) return { paid: Math.min(list.filter((p) => p.full).length, total), total, open: [] };
   const open = bill.lines.map((x, i) => ({ name: x.name, amount: remaining(bill, list, null, i) })).filter((x) => x.amount > 0n);
-  return { paid: bill.lines.length - open.length, total: bill.lines.length, open };
+  return { paid: total - open.length, total, open };
 }
 
 /** Plain-text reminder the organizer can paste into a group chat. */
