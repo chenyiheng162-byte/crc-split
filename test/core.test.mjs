@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { encodeAbiParameters, encodeEventTopics, parseAbi, decodeFunctionData } from 'viem';
 import { encodeCrcV2TransferData } from '@aboutcircles/sdk-utils';
-import { HUB, splitShare, newBillId, encodeBill, decodeBill, shareLink, annotationText, streamedAmount, collectPayments, reference, trustTx, parseLines, remaining, addPayments, summary, reminder, formatCrc } from '../src/core.js';
+import { HUB, splitShare, newBillId, encodeBill, decodeBill, shareLink, annotationText, streamedAmount, collectPayments, reference, trustTx, parseLines, remaining, addPayments, summary, reminder, formatCrc, ownPayments } from '../src/core.js';
 
 const A = '0x000000000000000000000000000000000000dEaD';
 const B = '0x1111111111111111111111111111111111111111';
@@ -113,4 +113,22 @@ test('an odd partial payment leaves a remainder the SDK can settle exactly', () 
   assert.equal(remaining(b, pay(3333333333333333333n), from), 667n * 10n ** 16n);
   assert.equal(remaining(b, pay(10n * 10n ** 18n - 5n), from), 0n);
   assert.equal(formatCrc(3333333333333333333n), '3.333333');
+});
+test('a payment this device sent counts before the indexer lists it, once, and only from the Hub event', async () => {
+  const receipts = { '0xAA': receipt(B, A, [12n * E18]), '0xbb': { status: 'reverted', logs: [] } };
+  const find = async (h) => receipts[h] ?? null;
+  const mine = { from: B, line: 0, tx: '0xAA', at: 0 };
+  const own = await ownPayments(uneven, [], [mine, mine, { from: C, line: 1, tx: '0xbb', at: 0 }], find, 1000);
+  assert.deepEqual(own, { found: [{ from: B, line: 0, amount: 12n * E18, tx: '0xAA' }], waiting: [] });
+  const list = addPayments(uneven, [], own.found);
+  assert.equal(remaining(uneven, list, B, 0), 0n);
+  // Listed by the indexer now (hash in another case): not counted twice. Another payer in the same transaction does not hide ours.
+  const indexed = (from) => addPayments(uneven, [], [{ from, line: 0, amount: 12n * E18, tx: '0xaa' }]);
+  assert.equal((await ownPayments(uneven, indexed(B), [mine], find, 1000)).found.length, 0);
+  assert.equal((await ownPayments(uneven, indexed(C), [mine], find, 1000)).found.length, 1);
+  // No receipt: waiting for an hour, then the button is released. An outage is an error, never "not paid".
+  const lost = { from: B, line: 0, tx: '0xcc', at: 0 };
+  assert.deepEqual((await ownPayments(uneven, [], [lost], find, 1000)).waiting, [lost]);
+  assert.deepEqual((await ownPayments(uneven, [], [lost], find, 3600_000)).waiting, []);
+  await assert.rejects(ownPayments(uneven, [], [lost], async () => { throw new Error('down'); }, 1000));
 });

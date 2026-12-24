@@ -157,6 +157,30 @@ export async function collectPayments(bill, rows, getReceipt) {
   return addPayments(bill, [], found);
 }
 
+/**
+ * Payments this device sent, which the indexer may not list yet. `sent`: [{ from, line, tx, at }].
+ * `found` = mined ones that `list` lacks, with the amount from the Hub event.
+ * `waiting` = the ones without a receipt that are younger than an hour.
+ */
+export async function ownPayments(bill, list, sent, findReceipt, now = Date.now()) {
+  const found = [];
+  const waiting = [];
+  const seen = new Set(list.flatMap((p) => p.txs.map((tx) => `${tx}:${p.from}`.toLowerCase())));
+  for (const s of sent) {
+    const key = `${s.tx}:${s.from}`.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const receipt = await findReceipt(s.tx);
+    if (!receipt) {
+      if (now - s.at < 3600_000) waiting.push(s);
+      continue;
+    }
+    const amount = streamedAmount(receipt, s.from, bill.to);
+    if (amount > 0n) found.push({ from: s.from, line: s.line, amount, tx: s.tx });
+  }
+  return { found, waiting };
+}
+
 /** Adds single payments to a list, grouped by payer and line, and marks what is settled. */
 export function addPayments(bill, list, extra) {
   const paid = new Map(list.map((p) => [`${p.from}:${p.line}`, { ...p, txs: [...p.txs] }]));

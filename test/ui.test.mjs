@@ -19,18 +19,24 @@ const copied = [];
 for (const [k, value] of Object.entries({ window, document: window.document, location: window.location, localStorage: window.localStorage, Option, navigator: { clipboard: { writeText: async (t) => copied.push(t) } } }))
   Object.defineProperty(globalThis, k, { value, configurable: true });
 
-let setWallet, openLink, chainRows = [], chainDown = false, moved = 0n, onRead = null, slow = false;
+let setWallet, openLink, chainRows = [], chainDown = false, onRead = null, slow = false;
 const sent = [];
+const amounts = new Map(); // tx hash -> amount moved
 mock.module('@aboutcircles/miniapp-sdk', { namedExports: {
   onWalletChange: (f) => { setWallet = f; }, onAppData: (f) => { openLink = f; }, isMiniappMode: () => true,
-  requestCreateAccount: async () => {}, sendTransactions: async (txs) => { sent.push(txs[0]); return ['0xaa']; } } });
+  requestCreateAccount: async () => {}, sendTransactions: async (txs) => { sent.push(txs[0]); const tx = `0x${sent.length.toString(16).padStart(4, '0')}`; amounts.set(tx, txs[0].amount); return [tx]; } } });
 mock.module('../src/chain.js', { namedExports: {
   profileName: async () => null,
-  payments: async (b) => { if (chainDown) throw new Error('down'); onRead?.(); return { list: addPayments(b, [], chainRows), truncated: false }; },
-  buildPayment: async (from, b, amount, line) => { moved = amount; return [{ from, amount, line }]; },
-  waitReceipt: async () => { if (slow) throw new Error('Timed out'); return { transactionHash: '0xaa' }; } } });
+  payments: async (b, own) => {
+    if (chainDown) throw new Error('down');
+    onRead?.();
+    const mined = slow ? [] : own.map((s) => ({ ...s, amount: amounts.get(s.tx) }));
+    return { list: addPayments(b, [], [...chainRows, ...mined]), truncated: false, waiting: slow ? own : [] };
+  },
+  buildPayment: async (from, b, amount, line) => [{ from, amount, line }],
+  waitReceipt: async (tx) => { if (slow) throw new Error('Timed out'); return { transactionHash: tx }; } } });
 const core = await import('../src/core.js');
-mock.module('../src/core.js', { namedExports: { ...core, streamedAmount: () => moved } });
+mock.module('../src/core.js', { namedExports: { ...core, streamedAmount: (receipt) => amounts.get(receipt.transactionHash) } });
 console.error = () => {};
 await import('../src/main.js');
 
@@ -110,8 +116,13 @@ test('a payment whose confirmation timed out is checked again, not sent again', 
   $('pay').click(); await settle();
   assert.equal(sent.length, before + 1);
   assert.match($('status').textContent, /not confirmed yet/);
+  assert.equal($('pay').textContent, 'Check my last payment');
   $('pay').click(); await settle();
   assert.equal(sent.length, before + 1);
+  // Opening the link again forgets everything in memory; the stored payment still blocks a second send.
+  openLink(atob(core.encodeBill({ ...decodeBill(equal), id: '00000000000000b1' }))); await settle();
+  assert.equal($('pay').textContent, 'Check my last payment');
+  assert.match(window.localStorage.getItem('crc-split:sent:00000000000000b1'), /"tx":"0x/);
   slow = false;
   $('pay').click(); await settle();
   assert.equal(sent.length, before + 1);

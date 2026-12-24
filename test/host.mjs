@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join, extname } from 'node:path';
 import { createPublicClient, http, parseAbiItem } from 'viem';
 import { gnosis } from 'viem/chains';
-import { HUB, decodeBill } from '../src/core.js';
+import { HUB, decodeBill, streamedAmount } from '../src/core.js';
 import { buildPayment } from '../src/chain.js';
 
 const dist = new URL('../dist/', import.meta.url).pathname;
@@ -24,10 +24,10 @@ const server = createServer((req, res) => {
         addEventListener('message', (e) => {
           const d = e.data, post = (m) => e.source.postMessage(m, '*');
           if (d.type === 'request_address') post(q.get('me') ? { type: 'wallet_connected', address: q.get('me') } : { type: 'wallet_disconnected' });
-          if (d.type === 'send_transactions') { sent.push(d.transactions); post({ type: 'tx_rejected', reason: 'mock host: rejected', requestId: d.requestId }); }
+          if (d.type === 'send_transactions') { sent.push(d.transactions); post(q.get('hash') ? { type: 'tx_success', hashes: [q.get('hash')], requestId: d.requestId } : { type: 'tx_rejected', reason: 'mock host: rejected', requestId: d.requestId }); }
           if (d.type === 'request_create_account') { window.signupAsked = true; post({ type: 'auth_rejected', reason: 'mock host: closed', requestId: d.requestId }); }
         });
-        f.src = '/' + (q.get('data') ? '?data=' + encodeURIComponent(q.get('data')) : '');
+        f.src = '/' + (q.has('demo') ? '?demo' : '') + (q.get('data') ? '?data=' + encodeURIComponent(q.get('data')) : '');
       </script>`);
     }
     const file = join(dist, path === '/' ? 'index.html' : path);
@@ -46,12 +46,14 @@ const base = `http://127.0.0.1:${server.address().port}`;
 // Pick a real payer/payee pair that the pathfinder can currently serve.
 const client = createPublicClient({ chain: gnosis, transport: http('https://rpc.aboutcircles.com/') });
 const head = await client.getBlockNumber();
-const logs = await client.getLogs({ address: HUB, fromBlock: head - 17000n, toBlock: head,
+const logs = await client.getLogs({ address: HUB, fromBlock: head - 60000n, toBlock: head,
   event: parseAbiItem('event StreamCompleted(address indexed operator, address indexed from, address indexed to, uint256[] ids, uint256[] amounts)') });
 let pair;
 for (const l of logs.slice(-80).reverse()) {
   if (l.args.from === l.args.to) continue;
-  try { await buildPayment(l.args.from, { to: l.args.to, share: 10n ** 16n, id: 'feedfacecafebeef' }); pair = l.args; break; } catch {}
+  try { await buildPayment(l.args.from, { to: l.args.to, share: 10n ** 16n, id: 'feedfacecafebeef' });
+    if (streamedAmount(await client.getTransactionReceipt({ hash: l.transactionHash }), l.args.from, l.args.to) < 10n ** 16n) continue;
+    pair = { ...l.args, tx: l.transactionHash }; break; } catch {}
 }
 assert.ok(pair, 'no live payer/payee pair found');
 
@@ -135,6 +137,22 @@ try {
   assert.ok(pay2.some((t) => t.to.toLowerCase() === HUB.toLowerCase() && t.data.includes(note)));
   console.log('ok uneven bill: payer picks a name and the payment carries that line');
 
+  // The host answers with an old real transfer between the same two people. The indexer never lists it for this bill,
+  // so this is the "indexer is behind" case: the receipt alone must settle the share and keep the button locked.
+  const settled = `return $('pay').textContent === 'Paid ✓' && $('pay').disabled && $('progress').textContent === '1 of 3 shares paid'`;
+  await open({ me: pair.from, data, hash: pair.tx });
+  await until(`return $('pay').textContent === 'Pay 0.01 CRC' && !$('pay').disabled`, 'payer view before paying');
+  await app(`$('pay').click()`);
+  await until(settled, 'settled from the receipt');
+  await open({ me: pair.from, data });
+  await until(settled, 'still settled after a reload');
+  console.log('ok a confirmed payment locks the button while the indexer is behind, also after a reload');
+  await run(`(() => { for (const k of Object.keys(localStorage)) if (k.startsWith('crc-split:sent:')) localStorage.setItem(k, JSON.stringify([{ from: '${pair.from}', line: null, tx: '0x${'ab'.repeat(32)}', at: Date.now() }])); })()`);
+  await open({ me: pair.from, data });
+  await until(`return $('pay').textContent === 'Check my last payment'`, 'unmined payment');
+  await run('localStorage.clear()');
+  console.log('ok an unmined payment is offered for checking, not for paying again');
+
   const stranger = '0x000000000000000000000000000000000000bEEF';
   await open({ me: stranger, data });
   await until(`return $('pay').textContent === 'Pay 0.01 CRC' && !$('pay').disabled`, 'stranger view');
@@ -150,6 +168,17 @@ try {
   await until(`return $('status').textContent.includes('mock host: closed')`, 'signup request');
   assert.equal(await run('window.signupAsked'), true);
   console.log('ok signed-out visitor can ask the host to create an account');
+
+  await open({ demo: '' });
+  await until(`return $('pay').textContent === 'Pick your name first' && $('progress').textContent === '1 of 3 shares paid'`, 'demo bill');
+  await app(`$('line').value = '2'; $('line').dispatchEvent(new Event('change'));`);
+  assert.equal(await app(`return $('pay').textContent`), 'Pay 12.5 CRC');
+  await snap('demo');
+  await app(`$('pay').click()`);
+  await until(`return $('pay').textContent === 'Paid ✓' && $('pay').disabled && $('progress').textContent === '2 of 3 shares paid'`, 'demo payment');
+  assert.ok(await app(`return $('share').classList.contains('hidden')`), 'the demo must not offer a real payment link');
+  assert.equal(await run('window.sent.length'), 0);
+  console.log('ok demo needs no wallet, sends nothing, and a paid share cannot be paid twice');
 } finally {
   ws?.close();
   chrome.kill();

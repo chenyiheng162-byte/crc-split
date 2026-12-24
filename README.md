@@ -4,10 +4,14 @@ Split a bill in CRC, in equal shares or a different amount per person. The organ
 
 ![Bill view](screenshots/bill.png) ![Different amounts](screenshots/uneven.png)
 
+Try it without a wallet: https://chenyiheng162-byte.github.io/crc-split/?demo (invented people, nothing is read or sent).
+
 ## New in 0.2
 - **Different amounts:** type one `Name amount` per line (up to 12). The payer picks a name and pays that line. Anyone can cover a line for someone else.
 - **Pay only what is left:** someone who paid part of a share is asked for the rest, and a settled share cannot be paid again by mistake. The list is read again right before the wallet opens.
-- **No double sends:** if a confirmation times out, the button checks the payment already sent instead of sending another (until the page is closed).
+- **No double sends:** a payment sent from this device is checked by its receipt. While it is unconfirmed (up to an hour), the button checks it instead of sending another, also after a reload. Once mined it counts at once, even if the indexer is behind.
+- **Names:** payers are listed with their Circles profile name.
+- **Demo:** a sample bill that needs no wallet.
 - **Your bills:** bills you created are remembered on your device, so a lost link does not lose the bill.
 - **Reminder text:** one button copies who still owes what, ready for the group chat.
 

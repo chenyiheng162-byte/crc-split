@@ -2,9 +2,9 @@
 import { CirclesRpc } from '@aboutcircles/sdk-rpc';
 import { TransferBuilder } from '@aboutcircles/sdk-transfers';
 import { circlesConfig, encodeCrcV2TransferData } from '@aboutcircles/sdk-utils';
-import { createPublicClient, http, hexToBytes, getAddress } from 'viem';
+import { createPublicClient, http, hexToBytes, getAddress, TransactionReceiptNotFoundError } from 'viem';
 import { gnosis } from 'viem/chains';
-import { collectPayments, reference } from './core.js';
+import { addPayments, collectPayments, ownPayments, reference } from './core.js';
 
 const rpc = new CirclesRpc(circlesConfig[100].circlesRpcUrl);
 const client = createPublicClient({ chain: gnosis, transport: http('https://rpc.aboutcircles.com/') });
@@ -32,7 +32,18 @@ export async function waitReceipt(hash) {
   return client.waitForTransactionReceipt({ hash, timeout: 90_000 });
 }
 
-export async function payments(bill, maxPages = 5) {
+/** Receipt, or null when the transaction is not mined. Other failures throw, so an outage is never read as "not paid". */
+async function findReceipt(hash) {
+  try {
+    return await client.getTransactionReceipt({ hash });
+  } catch (e) {
+    if (e instanceof TransactionReceiptNotFoundError) return null;
+    throw e;
+  }
+}
+
+/** `sent` = payments this device made for the bill; they count from the chain before the indexer lists them. */
+export async function payments(bill, sent = [], maxPages = 5) {
   const rows = [];
   let cursor = null;
   let truncated = false;
@@ -44,5 +55,6 @@ export async function payments(bill, maxPages = 5) {
     cursor = page.nextCursor;
   }
   const list = await collectPayments(bill, rows, (hash) => client.getTransactionReceipt({ hash }));
-  return { list, truncated };
+  const own = await ownPayments(bill, list, sent, findReceipt);
+  return { list: addPayments(bill, list, own.found), truncated, waiting: own.waiting };
 }
