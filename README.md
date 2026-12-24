@@ -4,11 +4,14 @@ Split a bill in CRC. The organizer enters a total and a head count, shares one l
 
 ![Bill view](screenshots/bill.png)
 
+Try it without a wallet: https://chenyiheng162-byte.github.io/crc-split/?demo (invented people, nothing is sent).
+
 ## How it uses Circles
 - Runs as a mini app in the Circles host (`@aboutcircles/miniapp-sdk`). The host wallet signs; the app holds no keys.
 - Payments are trust-path transfers built with `TransferBuilder.constructAdvancedTransfer` (`@aboutcircles/sdk-transfers`).
 - Each payment carries a CrcV2 transfer annotation `split:<bill id>`.
 - "Paid" is counted only from the Hub `StreamCompleted` event of the annotated transaction, so a fake annotation cannot mark anyone as paid. There is no backend.
+- Before every payment the app reads the chain again. Someone who already paid cannot pay the same share twice, and a partial payer is asked only for the rest.
 - A visitor without an account can open the host's create-account dialog from the bill page.
 - If there is no trust path, the payer is shown their address, and the organizer can trust it for 30 days (`Hub.trust`), with a plain-language warning first.
 

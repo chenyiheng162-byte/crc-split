@@ -89,6 +89,13 @@ export function streamedAmount(receipt, from, to) {
   return sum;
 }
 
+/** What `me` still owes on this bill. The organizer owes nothing. */
+export function remaining(bill, list, me) {
+  if (!me || me === bill.to) return 0n;
+  const paid = list.find((p) => p.from === me)?.amount ?? 0n;
+  return paid >= bill.share ? 0n : bill.share - paid;
+}
+
 /**
  * Matches annotation rows to real on-chain amounts. The annotation only finds candidate
  * transactions; money is counted from the Hub event, so a fake note cannot mark anyone paid.

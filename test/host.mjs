@@ -27,7 +27,7 @@ const server = createServer((req, res) => {
           if (d.type === 'send_transactions') { sent.push(d.transactions); post({ type: 'tx_rejected', reason: 'mock host: rejected', requestId: d.requestId }); }
           if (d.type === 'request_create_account') { window.signupAsked = true; post({ type: 'auth_rejected', reason: 'mock host: closed', requestId: d.requestId }); }
         });
-        f.src = '/' + (q.get('data') ? '?data=' + encodeURIComponent(q.get('data')) : '');
+        f.src = '/' + (q.has('demo') ? '?demo' : '') + (q.get('data') ? '?data=' + encodeURIComponent(q.get('data')) : '');
       </script>`);
     }
     const file = join(dist, path === '/' ? 'index.html' : path);
@@ -46,7 +46,7 @@ const base = `http://127.0.0.1:${server.address().port}`;
 // Pick a real payer/payee pair that the pathfinder can currently serve.
 const client = createPublicClient({ chain: gnosis, transport: http('https://rpc.aboutcircles.com/') });
 const head = await client.getBlockNumber();
-const logs = await client.getLogs({ address: HUB, fromBlock: head - 3000n, toBlock: head,
+const logs = await client.getLogs({ address: HUB, fromBlock: head - 60000n, toBlock: head,
   event: parseAbiItem('event StreamCompleted(address indexed operator, address indexed from, address indexed to, uint256[] ids, uint256[] amounts)') });
 let pair;
 for (const l of logs.slice(-80).reverse()) {
@@ -129,6 +129,15 @@ try {
   await until(`return $('status').textContent.includes('mock host: closed')`, 'signup request');
   assert.equal(await run('window.signupAsked'), true);
   console.log('ok signed-out visitor can ask the host to create an account');
+
+  await open({ demo: '' });
+  await until(`return $('pay').textContent === 'Pay 30 CRC' && !$('pay').disabled && $('progress').textContent === '1 of 3 shares paid'`, 'demo bill');
+  await app(`$('pay').click()`);
+  await until(`return $('pay').textContent === 'You paid your share ✓' && $('pay').disabled && $('progress').textContent === '2 of 3 shares paid'`, 'demo payment');
+  assert.ok(await app(`return $('share').classList.contains('hidden')`), 'the demo must not offer a real payment link');
+  assert.equal(await run('window.sent.length'), 0);
+  await snap('demo');
+  console.log('ok demo needs no wallet, sends nothing, and a paid share cannot be paid twice');
 } finally {
   ws?.close();
   chrome.kill();

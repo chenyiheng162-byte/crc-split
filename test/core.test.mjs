@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { encodeAbiParameters, encodeEventTopics, parseAbi, decodeFunctionData } from 'viem';
 import { encodeCrcV2TransferData } from '@aboutcircles/sdk-utils';
-import { HUB, splitShare, newBillId, encodeBill, decodeBill, shareLink, annotationText, streamedAmount, collectPayments, reference, trustTx } from '../src/core.js';
+import { HUB, splitShare, newBillId, encodeBill, decodeBill, shareLink, annotationText, streamedAmount, collectPayments, reference, trustTx, remaining } from '../src/core.js';
 
 const A = '0x000000000000000000000000000000000000dEaD';
 const B = '0x1111111111111111111111111111111111111111';
@@ -67,4 +67,12 @@ test('trust call targets the Hub with a 30 day expiry and rejects bad addresses'
   const { args } = decodeFunctionData({ abi: parseAbi(['function trust(address, uint96)']), data: tx.data });
   assert.deepEqual(args, [B, BigInt(1000 + 30 * 86400)]);
   for (const bad of ['', 'nope', '0x' + '0'.repeat(40), A, A.toLowerCase()]) assert.throws(() => trustTx(A, bad), bad);
+});
+test('remaining share: nothing, part, all, organizer, nobody signed in', () => {
+  const list = [{ from: B, amount: 10n * E18 }, { from: C, amount: 31n * E18 }];
+  assert.equal(remaining(bill, [], B), 30n * E18);
+  assert.equal(remaining(bill, list, B), 20n * E18);
+  assert.equal(remaining(bill, list, C), 0n);
+  assert.equal(remaining(bill, [], A), 0n);
+  assert.equal(remaining(bill, [], null), 0n);
 });

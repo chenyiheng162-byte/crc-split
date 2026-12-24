@@ -1,7 +1,7 @@
 import { onWalletChange, sendTransactions, isMiniappMode, onAppData, requestCreateAccount } from '@aboutcircles/miniapp-sdk';
 import QRCode from 'qrcode';
 import { getAddress } from 'viem';
-import { splitShare, formatCrc, newBillId, decodeBill, shareLink, streamedAmount, trustTx, TRUST_DAYS } from './core.js';
+import { splitShare, formatCrc, newBillId, decodeBill, shareLink, streamedAmount, trustTx, remaining, TRUST_DAYS } from './core.js';
 import { buildPayment, payments, profileName, waitReceipt } from './chain.js';
 
 const $ = (id) => document.getElementById(id);
@@ -9,6 +9,8 @@ const short = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 let me = null;
 let bill = null;
 let busy = false;
+let paid = []; // payments found on chain for this bill
+const demo = new URLSearchParams(location.search).has('demo');
 
 function status(text, kind = 'info') {
   $('status').textContent = text;
@@ -21,7 +23,7 @@ async function showBill() {
   $('bill-title').textContent = bill.title || 'Shared bill';
   $('bill-share').textContent = `${formatCrc(bill.share)} CRC each · ${bill.people - 1} to pay`;
   $('bill-to').textContent = bill.to;
-  const name = await profileName(bill.to);
+  const name = demo ? 'Olga (invented)' : await profileName(bill.to);
   if (name) $('bill-to').textContent = `${name} (${bill.to})`;
   const link = shareLink(location.origin + location.pathname, bill);
   $('link').value = link;
@@ -33,27 +35,31 @@ async function showBill() {
 function refreshButtons() {
   const own = me && bill && me === bill.to;
   $('pay').classList.toggle('hidden', !bill || own);
-  $('pay').disabled = !me || busy;
-  $('pay').textContent = !me ? 'Open in Circles to pay' : bill ? `Pay ${formatCrc(bill.share)} CRC` : 'Pay';
+  const due = bill && me ? remaining(bill, paid, me) : 0n;
+  const settled = Boolean(bill && me && !own && due === 0n);
+  $('pay').disabled = !me || busy || settled;
+  $('pay').textContent = !me ? 'Open in Circles to pay' : settled ? 'You paid your share ✓' : bill ? `Pay ${bill.share === due ? '' : 'the remaining '}${formatCrc(due)} CRC` : 'Pay';
   $('signup').classList.toggle('hidden', Boolean(me) || !isMiniappMode());
   $('allow').classList.toggle('hidden', !own);
 }
 
 async function refresh() {
   if (!bill) return;
-  $('progress').textContent = 'Checking the chain…';
+  if (!demo) $('progress').textContent = 'Checking the chain…';
   try {
-    const { list, truncated } = await payments(bill);
+    const { list, truncated } = demo ? { list: paid, truncated: false } : await payments(bill);
+    paid = list;
+    refreshButtons();
     const full = list.filter((p) => p.full).length;
     $('progress').textContent = `${full} of ${bill.people - 1} shares paid${truncated ? ' (only recent history checked)' : ''}`;
     $('payers').replaceChildren(
       ...list.map((p) => {
         const li = document.createElement('li');
-        const a = document.createElement('a');
-        a.href = `https://gnosisscan.io/tx/${p.tx}`;
-        a.target = '_blank';
-        a.rel = 'noreferrer';
-        a.textContent = `${short(p.from)} · ${formatCrc(p.amount)} CRC ${p.full ? '✓' : '(partial)'}`;
+        const label = (who) => `${who} · ${formatCrc(p.amount)} CRC ${p.full ? '✓' : '(partial)'}`;
+        const a = document.createElement(p.tx ? 'a' : 'span');
+        if (p.tx) Object.assign(a, { href: `https://gnosisscan.io/tx/${p.tx}`, target: '_blank', rel: 'noreferrer' });
+        a.textContent = label(p.name ?? short(p.from));
+        if (!demo) profileName(p.from).then((name) => { if (name) a.textContent = label(`${name} (${short(p.from)})`); });
         li.append(a);
         return li;
       }),
@@ -79,12 +85,21 @@ $('create-form').addEventListener('submit', (ev) => {
 
 $('pay').addEventListener('click', async () => {
   if (!me || !bill || busy) return;
+  if (demo) {
+    paid = [...paid, { from: me, amount: bill.share, full: true, name: 'You' }];
+    status('Demo payment done. In Circles, your wallet asks you to confirm the amount and the recipient first.', 'success');
+    return refresh();
+  }
   busy = true;
   refreshButtons();
   try {
+    // Read the chain again first, so nobody pays the same share twice from an old page.
+    paid = (await payments(bill)).list;
+    const due = remaining(bill, paid, me);
+    if (due === 0n) { status('You already paid your share.', 'success'); return; }
     status('Finding a trust path…');
-    const txs = await buildPayment(me, bill);
-    status('Confirm in your wallet…');
+    const txs = await buildPayment(me, { ...bill, share: due });
+    status(`Confirm in your wallet: ${formatCrc(due)} CRC to ${$('bill-to').textContent}.`);
     const hashes = await sendTransactions(txs);
     status('Waiting for confirmation…');
     const receipt = await waitReceipt(hashes.at(-1));
@@ -142,16 +157,29 @@ $('copy').addEventListener('click', async () => {
 });
 
 onWalletChange((address) => {
+  if (demo) return;
   me = address ? getAddress(address) : null;
   $('badge').textContent = me ? short(me) : isMiniappMode() ? 'Not signed in' : 'Preview (no wallet)';
   refreshButtons();
 });
 
 function load(b) {
+  paid = [];
   if (!b) return status('This bill link is not valid.', 'error');
   bill = b;
   showBill();
 }
 const fromUrl = new URLSearchParams(location.search).get('data');
-if (fromUrl) load(decodeBill(fromUrl));
-onAppData((data) => load(decodeBill(data, true)));
+if (demo) {
+  const person = (n) => getAddress(`0x${String(n).padStart(40, '0')}`);
+  me = person(9);
+  bill = { to: person(1), share: 30n * 10n ** 18n, people: 4, id: newBillId(), title: 'Friday pizza' };
+  paid = [{ from: person(2), amount: bill.share, full: true, name: 'Ada (invented)' }, { from: person(3), amount: bill.share / 2n, full: false, name: 'Bruno (invented)' }];
+  $('badge').textContent = 'Demo';
+  $('demo-note').classList.remove('hidden');
+  for (const id of ['share', 'refresh']) $(id).classList.add('hidden');
+  showBill();
+} else {
+  if (fromUrl) load(decodeBill(fromUrl));
+  onAppData((data) => load(decodeBill(data, true)));
+}

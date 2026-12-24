@@ -9,6 +9,7 @@
 <body>
   <main>
     <header><h1>CRC Split</h1><span id="badge" class="badge">…</span></header>
+    <p id="demo-note" class="status hidden">Demo with invented people. Nothing here is read from or sent to the chain. <a href="./">Leave the demo</a></p>
     <section id="create" class="card">
       <p>Paid for dinner or event supplies? Split it in CRC. Friends open one link and pay their share; the list updates from the chain.</p>
       <form id="create-form">
@@ -17,6 +18,7 @@
         <label>People, including you <input id="people" type="number" min="2" max="100" value="4" required /></label>
         <button type="submit">Create bill link</button>
       </form>
+      <p class="muted">No wallet at hand? <a href="?demo">Try a demo bill</a>.</p>
     </section>
     <section id="bill" class="card hidden">
       <h2 id="bill-title"></h2>
@@ -35,7 +37,7 @@
           <button id="allow-button" type="submit" class="secondary">Trust for 30 days</button>
         </form>
       </details>
-      <details>
+      <details id="share">
         <summary>Share this bill</summary>
         <img id="qr" alt="QR code for the bill link" />
         <input id="link" readonly />
