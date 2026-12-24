@@ -16,7 +16,7 @@ Try it without a wallet: https://chenyiheng162-byte.github.io/crc-split/?demo (i
 - **Names:** payers are listed with their Circles profile name.
 - **Demo:** a sample bill that needs no wallet.
 - **Your bills:** bills you created are remembered on your device, so a lost link does not lose the bill.
-- **Safer trust button:** an address you already trust is left alone. The Hub replaces the old expiry, so the 30-day button could have cut an open-ended trust short. Success is now read from the Hub `Trust` event.
+- **Safer trust button:** a trust that already runs for longer is left alone. The Hub replaces the old expiry, so the 30-day button could have cut an open-ended trust short. Success is now read from the Hub `Trust` event.
 - **Reminder text:** one button copies who still owes what, ready for the group chat.
 
 ## Similar apps
