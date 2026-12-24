@@ -12,7 +12,7 @@
   <meta name="description" content="Split a bill in CRC. Friends open one link and pay their part inside Circles." />
   <title>CRC Split — share a bill in Circles</title>
   <link rel="icon" href="./logo.svg" />
-  <script type="module" crossorigin src="./assets/index-B62927Bs.js"></script>
+  <script type="module" crossorigin src="./assets/index-BNcGc-zq.js"></script>
   <link rel="stylesheet" crossorigin href="./assets/index-BJxutAA_.css">
 </head>
 <body>
@@ -24,17 +24,16 @@
     </section>
     <header><h1>CRC Split</h1><span id="badge" class="badge">…</span></header>
     <section id="create" class="card">
-      <p class="lead">Paid for dinner or event supplies? Split it in CRC. Friends open one link and pay their part.</p>
+      <p class="lead">Paid for everyone? Share one link and let each friend pay you back in CRC. One bill, one link, no group to join.</p>
       <p id="try" class="try hidden"><a class="button secondary" href="?demo=1">Try the demo, no wallet needed</a></p>
       <a id="enter" class="button hidden" target="_blank" rel="noreferrer">Open in Circles to make a bill</a>
       <div id="how" class="hidden">
         <h2>How it works</h2>
         <ol>
           <li>Whoever paid makes a bill, in equal shares or with a different amount per person.</li>
-          <li>Friends open one link or QR code and pay their part in CRC, along a trust path.</li>
-          <li>A share shows as paid only when the Circles Hub shows that CRC moved. No server.</li>
+          <li>Friends open the link or QR code in Circles, sign in to their account and pay their part. If Circles finds no trust path to you, the page gives them a message to send you.</li>
+          <li>A share shows as paid only after the Circles Hub records that the CRC moved. The bill itself lives in the link, not on a server of ours.</li>
         </ol>
-        <p class="muted"><a href="./demo.mp4" target="_blank" rel="noreferrer">Watch it in 45 seconds</a> · <a href="https://github.com/chenyiheng162-byte/crc-split" target="_blank" rel="noreferrer">Source code</a></p>
       </div>
       <form id="create-form">
         <label>What was it for? <input id="title" maxlength="60" placeholder="Friday pizza" /></label>
@@ -50,8 +49,11 @@
           <p class="muted">Leave yourself out. Names travel in the link, so nicknames are fine.</p>
         </div>
         <p id="preview" class="muted" aria-live="polite"></p>
+        <p id="create-signin" class="muted hidden">Sign in with the button Circles shows above this app, then create your bill.</p>
         <button type="submit">Create bill link</button>
       </form>
+      <p id="tested" class="muted"><strong>Status:</strong> tested with a mock wallet and simulated payments. Not yet tested with a real wallet payment. Start with a small amount.</p>
+      <p id="links" class="muted"><a href="./demo.mp4" target="_blank" rel="noreferrer">Demo video (50 seconds)</a> · <a href="https://github.com/chenyiheng162-byte/crc-split" target="_blank" rel="noreferrer">Source code</a></p>
       <div id="recent" class="hidden">
         <h2>Your bills on this device</h2>
         <ul id="recent-list"></ul>
@@ -65,6 +67,7 @@
       <label id="who" class="hidden">Who are you? <select id="line"></select></label>
       <button id="pay" type="button" disabled>Pay</button>
       <a id="open" class="button hidden" target="_blank" rel="noreferrer">Open in Circles to pay</a>
+      <p id="untested" class="muted hidden">New app, not yet tested with a real wallet payment. Check the amount and the recipient in your wallet before you confirm.</p>
       <p id="signin-hint" class="muted hidden">Already on Circles? Use the sign-in button Circles shows above this app.</p>
       <button id="ask" type="button" class="secondary hidden">Copy a message for the organizer</button>
       <textarea id="ask-text" class="hidden" rows="5" readonly aria-label="Message for the organizer"></textarea>
