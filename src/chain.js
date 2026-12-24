@@ -2,9 +2,9 @@
 import { CirclesRpc } from '@aboutcircles/sdk-rpc';
 import { TransferBuilder } from '@aboutcircles/sdk-transfers';
 import { circlesConfig, encodeCrcV2TransferData } from '@aboutcircles/sdk-utils';
-import { createPublicClient, http, hexToBytes, getAddress, TransactionReceiptNotFoundError } from 'viem';
+import { createPublicClient, http, hexToBytes, getAddress, parseAbi, TransactionReceiptNotFoundError } from 'viem';
 import { gnosis } from 'viem/chains';
-import { addPayments, collectPayments, ownPayments, reference } from './core.js';
+import { HUB, addPayments, collectPayments, ownPayments, reference } from './core.js';
 
 const rpc = new CirclesRpc(circlesConfig[100].circlesRpcUrl);
 const client = createPublicClient({ chain: gnosis, transport: http('https://rpc.aboutcircles.com/') });
@@ -26,6 +26,17 @@ export async function buildPayment(from, bill, amount = bill.share, line = null)
     txData,
   });
   return txs.map((t) => ({ to: t.to, data: t.data, value: `0x${(t.value ?? 0n).toString(16)}` }));
+}
+
+/** Unix time until which `truster` accepts the CRC of `trustee`; 0 if never trusted. */
+export async function trustExpiry(truster, trustee) {
+  const [, expiry] = await client.readContract({
+    address: HUB,
+    abi: parseAbi(['function trustMarkers(address, address) view returns (address previous, uint96 expiry)']),
+    functionName: 'trustMarkers',
+    args: [getAddress(truster), getAddress(trustee)],
+  });
+  return expiry;
 }
 
 export async function waitReceipt(hash) {

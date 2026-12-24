@@ -1,8 +1,8 @@
 import { onWalletChange, sendTransactions, isMiniappMode, onAppData, requestCreateAccount } from '@aboutcircles/miniapp-sdk';
 import QRCode from 'qrcode';
 import { getAddress, isAddress } from 'viem';
-import { splitShare, parseLines, formatCrc, newBillId, encodeBill, decodeBill, shareLink, streamedAmount, trustTx, remaining, addPayments, summary, reminder, TRUST_DAYS } from './core.js';
-import { buildPayment, payments, profileName, waitReceipt } from './chain.js';
+import { splitShare, parseLines, formatCrc, newBillId, encodeBill, decodeBill, shareLink, streamedAmount, trustTx, trustSet, remaining, addPayments, summary, reminder, TRUST_DAYS } from './core.js';
+import { buildPayment, payments, profileName, trustExpiry, waitReceipt } from './chain.js';
 
 const $ = (id) => document.getElementById(id);
 const short = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
@@ -277,14 +277,25 @@ $('signup').addEventListener('click', async () => {
 $('allow-form').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   if (!me || busy) return;
+  const from = me;
   busy = true;
   $('allow-button').disabled = true;
   try {
-    const tx = trustTx(me, $('friend').value);
-    status('Confirm in your wallet…');
+    const friend = $('friend').value.trim();
+    const tx = trustTx(from, friend);
+    // The Hub overwrites the old expiry, so a second call would cut an open-ended trust down to 30 days.
+    status('Checking who you already trust…');
+    const until = await trustExpiry(from, friend);
+    if (until > BigInt(Math.floor(Date.now() / 1000) + (TRUST_DAYS - 1) * 86400)) {
+      return status('You already trust this address, so nothing was sent. If the payment still fails, your friend may not have enough CRC.');
+    }
+    if (me !== from) throw new Error('The account changed, so nothing was sent.');
+    status(`Confirm in your wallet: trust ${short(friend)} for ${TRUST_DAYS} days.`);
     const hashes = await sendTransactions([tx]);
-    await waitReceipt(hashes.at(-1));
-    status(`Trust sent for ${TRUST_DAYS} days. Once it confirms, your friend can pay.`, 'success');
+    if (!hashes?.length) throw new Error('The wallet gave no transaction hash, so this page cannot confirm the trust.');
+    status('Waiting for confirmation…');
+    if (!trustSet(await waitReceipt(hashes.at(-1)), from, friend)) throw new Error('The trust was not set on chain.');
+    status(`Trust confirmed for ${TRUST_DAYS} days. Ask your friend to try the payment again.`, 'success');
   } catch (e) {
     status(e.shortMessage || e.message || String(e), 'error');
   } finally {

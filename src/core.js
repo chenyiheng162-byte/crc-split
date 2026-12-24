@@ -17,6 +17,21 @@ export function trustTx(me, friend, nowSeconds = Math.floor(Date.now() / 1000)) 
   return { to: HUB, value: '0x0', data: encodeFunctionData({ abi: trustAbi, functionName: 'trust', args: [getAddress(to), expiry] }) };
 }
 
+const trustEvent = parseAbi(['event Trust(address indexed truster, address indexed trustee, uint256 expiryTime)']);
+
+/** Expiry that this receipt set for `me` trusting `friend`, from the Hub event, or 0 if the call had no effect. */
+export function trustSet(receipt, me, friend) {
+  if (receipt?.status !== 'success') return 0n;
+  let expiry = 0n;
+  for (const log of receipt.logs) {
+    if (log.address.toLowerCase() !== HUB.toLowerCase()) continue;
+    let ev;
+    try { ev = decodeEventLog({ abi: trustEvent, data: log.data, topics: log.topics }); } catch { continue; }
+    if (ev.args.truster.toLowerCase() === me.toLowerCase() && ev.args.trustee.toLowerCase() === friend.toLowerCase()) expiry = ev.args.expiryTime;
+  }
+  return expiry;
+}
+
 /** Per-person share of a total, rounded UP to 0.01 CRC so the organizer is never short. */
 export function splitShare(totalText, people) {
   const n = Number(people);

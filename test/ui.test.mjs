@@ -3,7 +3,8 @@ import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { Window } from 'happy-dom';
-import { addPayments, decodeBill } from '../src/core.js';
+import { encodeAbiParameters, encodeEventTopics, parseAbi } from 'viem';
+import { addPayments, decodeBill, HUB } from '../src/core.js';
 
 const ORG = '0x000000000000000000000000000000000000dEaD';
 const BEN = '0x1111111111111111111111111111111111111111';
@@ -20,6 +21,7 @@ for (const [k, value] of Object.entries({ window, document: window.document, loc
   Object.defineProperty(globalThis, k, { value, configurable: true });
 
 let setWallet, openLink, chainRows = [], chainDown = false, onRead = null, slow = false, noHash = false;
+let trustedUntil = 0n, trustLogs = [];
 const sent = [];
 const amounts = new Map(); // tx hash -> amount moved
 mock.module('@aboutcircles/miniapp-sdk', { namedExports: {
@@ -34,7 +36,8 @@ mock.module('../src/chain.js', { namedExports: {
     return { list: addPayments(b, [], [...chainRows, ...mined]), truncated: false, waiting: slow ? own : [] };
   },
   buildPayment: async (from, b, amount, line) => [{ from, amount, line }],
-  waitReceipt: async (tx) => { if (slow) throw new Error('Timed out'); return { transactionHash: tx }; } } });
+  waitReceipt: async (tx) => { if (slow) throw new Error('Timed out'); return { transactionHash: tx, status: 'success', logs: trustLogs }; },
+  trustExpiry: async () => trustedUntil } });
 const core = await import('../src/core.js');
 mock.module('../src/core.js', { namedExports: { ...core, streamedAmount: (receipt) => amounts.get(receipt.transactionHash) } });
 console.error = () => {};
@@ -148,4 +151,27 @@ test('a wallet that returns no hash is reported, not shown as paid', async () =>
   assert.match($('status').textContent, /no transaction hash.*check the list above/);
   assert.equal($('progress').textContent, '0 of 3 shares paid');
   assert.equal(window.localStorage.getItem('crc-split:sent:00000000000000c1'), null);
+});
+test('allowing a friend never shortens a longer trust, and success is read from the Hub event', async () => {
+  chainRows = []; setWallet(ORG); openLink(atob(equal)); await settle();
+  const before = sent.length;
+  const allow = async (friend) => { $('friend').value = friend; fire($('allow-form'), 'submit'); await settle(); };
+  trustedUntil = 2n ** 96n - 1n;
+  await allow(BEN);
+  assert.equal(sent.length, before);
+  assert.match($('status').textContent, /already trust this address, so nothing was sent/);
+  trustedUntil = 0n;
+  await allow(BEN);
+  assert.equal(sent.length, before + 1);
+  assert.equal(sent.at(-1).to, HUB);
+  assert.match($('status').textContent, /not set on chain/);
+  const log = (trustee) => ({ address: HUB, data: encodeAbiParameters([{ type: 'uint256' }], [2000000000n]),
+    topics: encodeEventTopics({ abi: parseAbi(['event Trust(address indexed truster, address indexed trustee, uint256 expiryTime)']), args: { truster: ORG, trustee } }) });
+  trustLogs = [log(ORG)];
+  await allow(BEN);
+  assert.match($('status').textContent, /not set on chain/);
+  trustLogs = [log(BEN)];
+  await allow(BEN);
+  assert.match($('status').textContent, /Trust confirmed for 30 days/);
+  assert.equal($('allow-button').disabled, false);
 });

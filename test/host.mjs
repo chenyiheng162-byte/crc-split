@@ -102,7 +102,9 @@ try {
   console.log('ok organizer creates a bill and sees the allow-a-friend panel');
   await shot('home');
   const link = await app(`return $('link').value`);
-  await app(`$('friend').value = '${pair.from}'; $('allow-form').requestSubmit();`);
+  // An address nobody trusts: the app sends nothing when the organizer already trusts the friend.
+  const stranger = '0x000000000000000000000000000000000000bEEF';
+  await app(`$('friend').value = '${stranger}'; $('allow-form').requestSubmit();`);
   await until(`return $('status').textContent.includes('mock host: rejected')`, 'trust request');
   const trust = await run('window.sent.at(-1)');
   assert.equal(trust.length, 1);
@@ -157,7 +159,6 @@ try {
   await run('localStorage.clear()');
   console.log('ok an unmined payment is offered for checking, not for paying again');
 
-  const stranger = '0x000000000000000000000000000000000000bEEF';
   await open({ me: stranger, data });
   await until(`return $('pay').textContent === 'Pay 0.01 CRC' && !$('pay').disabled`, 'stranger view');
   await app(`$('pay').click()`);
