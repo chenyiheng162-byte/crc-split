@@ -9,7 +9,7 @@ import { buildPayment } from '../src/chain.js';
 const client = createPublicClient({ chain: gnosis, transport: http('https://rpc.aboutcircles.com/') });
 const rpc = new CirclesRpc('https://rpc.aboutcircles.com/');
 const head = await client.getBlockNumber();
-const logs = await client.getLogs({ address: HUB, fromBlock: head - 3000n, toBlock: head,
+const logs = await client.getLogs({ address: HUB, fromBlock: head - 17000n, toBlock: head,
   event: parseAbiItem('event StreamCompleted(address indexed operator, address indexed from, address indexed to, uint256[] ids, uint256[] amounts)') });
 console.log('recent streams:', logs.length);
 
@@ -38,12 +38,12 @@ for (const l of logs.slice(-80).reverse()) {
   const { from, to } = l.args;
   if (from === to) continue;
   try {
-    const txs = await buildPayment(from, { to, share: 10n ** 16n, id: 'feedfacecafebeef' });
+    const txs = await buildPayment(from, { to, share: 10n ** 16n, id: 'feedfacecafebeef' }, 10n ** 16n, 1);
     const main = txs.findLast((t) => t.to.toLowerCase() === HUB.toLowerCase());
     assert.ok(main);
     if (txs.length !== 1) continue; // needs approve/unwrap first; a lone eth_call cannot replay the batch
     await client.call({ account: from, to: main.to, data: main.data });
-    console.log('simulated payment OK, calldata bytes', (main.data.length - 2) / 2, 'contains note:', main.data.includes(Buffer.from('split:feedfacecafebeef').toString('hex')));
+    console.log('simulated payment OK, calldata bytes', (main.data.length - 2) / 2, 'contains note:', main.data.includes(Buffer.from('split:feedfacecafebeef:1').toString('hex')));
     simulated++;
     break;
   } catch (e) {

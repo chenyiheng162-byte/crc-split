@@ -46,7 +46,7 @@ const base = `http://127.0.0.1:${server.address().port}`;
 // Pick a real payer/payee pair that the pathfinder can currently serve.
 const client = createPublicClient({ chain: gnosis, transport: http('https://rpc.aboutcircles.com/') });
 const head = await client.getBlockNumber();
-const logs = await client.getLogs({ address: HUB, fromBlock: head - 3000n, toBlock: head,
+const logs = await client.getLogs({ address: HUB, fromBlock: head - 17000n, toBlock: head,
   event: parseAbiItem('event StreamCompleted(address indexed operator, address indexed from, address indexed to, uint256[] ids, uint256[] amounts)') });
 let pair;
 for (const l of logs.slice(-80).reverse()) {
