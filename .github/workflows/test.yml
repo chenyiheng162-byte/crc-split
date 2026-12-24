@@ -1,0 +1,61 @@
+name: test
+
+on:
+  push:
+    branches: [main, 'ci/**']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Logic and page flow (offline, fake wallet and chain)
+        run: npm test
+      - run: npm run build
+      # The next two read Gnosis mainnet through a public endpoint, so a network hiccup gets two more tries.
+      # Nothing is signed or sent.
+      - name: Headless Chrome against a mock Circles host
+        run: |
+          export CHROME="$(command -v google-chrome)"
+          for i in 1 2 3; do
+            echo "attempt $i"
+            if timeout 240 node test/host.mjs; then exit 0; fi
+            sleep 20
+          done
+          exit 1
+      - name: Read-only checks against Gnosis mainnet
+        run: |
+          for i in 1 2 3; do
+            echo "attempt $i"
+            if timeout 120 npm run test:live; then exit 0; fi
+            sleep 20
+          done
+          exit 1
+      - name: Demo bill opens on its own, outside the Circles host
+        run: |
+          npx vite preview --host 127.0.0.1 --port 4173 --strictPort &
+          server=$!
+          trap 'kill $server' EXIT
+          curl -sf --retry 20 --retry-delay 1 --retry-connrefused -o /dev/null http://127.0.0.1:4173/
+          timeout 60 google-chrome --headless=new --disable-gpu --mute-audio --virtual-time-budget=15000 \
+            --dump-dom 'http://127.0.0.1:4173/?demo' > demo.html
+          grep -q '1 of 3 shares paid' demo.html
+          grep -q 'Pick your name first' demo.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site
+          path: |
+            dist
+            screenshots
+          if-no-files-found: error
+          retention-days: 14
