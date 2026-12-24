@@ -86,7 +86,7 @@ try {
     await new Promise((r) => setTimeout(r, 800));
   };
   // Screenshots are published, so hide the real account behind the test pair.
-  const shot = async (name) => app(`$('bill-to').textContent = 'Organizer (example account)'; $('badge').textContent = '0x1234…abcd';`).then(() => snap(name));
+  const shot = async (name) => app(`$('bill-to').textContent = 'Organizer (example account)'; $('badge').textContent = '0x1234…abcd'; $('share').open = false;`).then(() => snap(name));
   const snap = async (name) => {
     const height = await app(`return Math.min(900, Math.ceil(d.querySelector('main').getBoundingClientRect().bottom))`);
     const { result } = await cdp('Page.captureScreenshot', { clip: { x: 0, y: 0, width: 420, height, scale: 1 } });
