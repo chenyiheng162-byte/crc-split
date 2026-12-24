@@ -26,7 +26,9 @@ const head = await client.getBlockNumber();
 const logs = await client.getLogs({ address: HUB, fromBlock: head - 17000n, toBlock: head,
   event: parseAbiItem('event StreamCompleted(address indexed operator, address indexed from, address indexed to, uint256[] ids, uint256[] amounts)') });
 let pair;
-for (const l of logs.slice(-80).reverse()) {
+// One log per payer/payee pair, newest first, over the whole window: a bot paying itself can fill the last hundred events.
+const pairs = new Map(logs.map((l) => [`${l.args.from}>${l.args.to}`, l]));
+for (const l of [...pairs.values()].reverse().slice(0, 80)) {
   if (l.args.from === l.args.to) continue;
   try { await buildPayment(l.args.from, { to: l.args.to, share: 10n ** 16n, id: 'feedfacecafebeef' });
     if (streamedAmount(await client.getTransactionReceipt({ hash: l.transactionHash }), l.args.from, l.args.to) < 10n ** 16n) continue;

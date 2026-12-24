@@ -34,7 +34,9 @@ console.log('annotation<->event matches:', matched);
 
 // 2) build a real payment for an existing payer/payee pair and simulate it with eth_call
 let simulated = 0;
-for (const l of logs.slice(-80).reverse()) {
+// One log per payer/payee pair, newest first, over the whole window: a bot paying itself can fill the last hundred events.
+const pairs = new Map(logs.map((l) => [`${l.args.from}>${l.args.to}`, l]));
+for (const l of [...pairs.values()].reverse().slice(0, 80)) {
   const { from, to } = l.args;
   if (from === to) continue;
   try {
