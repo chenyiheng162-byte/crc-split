@@ -28,7 +28,7 @@ Split a bill in CRC, in equal shares or a different amount per person. The organ
 Links made with 0.1 or 0.2 keep their amounts. A 0.2 link is refused only if two names on it look the same.
 
 ## Similar apps
-Bill splitting in CRC is not a new idea. Circles Garage already had [SplitCircle](https://github.com/amelie81/splitcircle), SplitCircles and Circles Splitter (`crc-split.vercel.app`, unrelated to this project despite the similar name). SplitCircle keeps a running group ledger on its own server. CRC Split is for a single bill: the whole bill is in the link, there is no server or group to join, and "paid" is read from the chain.
+Bill splitting in CRC is not a new idea. Circles Garage lists SplitCircles and Circles Splitter (`crc-split.vercel.app`, unrelated to this project despite the similar name), and there is also [SplitCircle](https://github.com/amelie81/splitcircle). SplitCircle keeps a running group ledger on its own server. CRC Split is for a single bill: the whole bill is in the link, there is no server or group to join, and "paid" is read from the chain.
 
 ## How it uses Circles
 - Runs as a mini app in the Circles host (`@aboutcircles/miniapp-sdk`). The host wallet signs; the app holds no keys.
