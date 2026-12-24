@@ -3,11 +3,17 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://chenyiheng162-byte.github.io/crc-split/" />
+  <meta property="og:title" content="CRC Split: share a bill in Circles" />
+  <meta property="og:description" content="Split a bill in CRC. Friends open one link and pay their part inside Circles." />
+  <meta property="og:image" content="https://raw.githubusercontent.com/chenyiheng162-byte/crc-split/main/screenshots/organizer.png" />
+  <meta name="twitter:card" content="summary" />
   <meta name="description" content="Split a bill in CRC. Friends open one link and pay their part inside Circles." />
   <title>CRC Split — share a bill in Circles</title>
   <link rel="icon" href="./logo.svg" />
-  <script type="module" crossorigin src="./assets/index-CZVMVfYq.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-B51NsXxn.css">
+  <script type="module" crossorigin src="./assets/index-TSKIxrGV.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-DjGbLa-c.css">
 </head>
 <body>
   <main>
@@ -21,6 +27,15 @@
       <p class="lead">Paid for dinner or event supplies? Split it in CRC. Friends open one link and pay their part.</p>
       <p id="try" class="try hidden"><a href="?demo=1">Try the one-minute demo</a> <span class="muted">No wallet needed.</span></p>
       <a id="enter" class="button hidden" target="_blank" rel="noreferrer">Open in Circles to make a bill</a>
+      <div id="how" class="hidden">
+        <h2>How it works</h2>
+        <ol>
+          <li>Whoever paid makes a bill, in equal shares or with a different amount per person.</li>
+          <li>Friends open one link or QR code and pay their part in CRC, along a trust path.</li>
+          <li>A share shows as paid only when the Circles Hub shows that CRC moved. No server.</li>
+        </ol>
+        <p class="muted"><a href="./demo.mp4" target="_blank" rel="noreferrer">Watch it in 45 seconds</a> · <a href="https://github.com/chenyiheng162-byte/crc-split" target="_blank" rel="noreferrer">Source code</a></p>
+      </div>
       <form id="create-form">
         <label>What was it for? <input id="title" maxlength="60" placeholder="Friday pizza" /></label>
         <label>How to split
@@ -41,6 +56,7 @@
         <h2>Your bills on this device</h2>
         <ul id="recent-list"></ul>
       </div>
+      <p class="muted family">More Circles tools by the same builder: <a href="https://chenyiheng162-byte.github.io/showup/" target="_blank" rel="noreferrer">ShowUp</a> (event deposits), <a href="https://chenyiheng162-byte.github.io/tillbook/" target="_blank" rel="noreferrer">Tillbook</a> (monthly books).</p>
     </section>
     <section id="bill" class="card hidden">
       <h2 id="bill-title"></h2>
