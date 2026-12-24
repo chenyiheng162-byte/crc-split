@@ -134,7 +134,7 @@ function refreshButtons() {
   $('who').classList.toggle('hidden', !bill?.lines || own || !me);
   $('share').classList.toggle('hidden', !own);
   $('allow').classList.toggle('hidden', !own || DEMO);
-  $('signup').classList.toggle('hidden', Boolean(me) || outside);
+  for (const id of ['signup', 'signin-hint']) $(id).classList.toggle('hidden', Boolean(me) || outside);
   $('try').classList.toggle('hidden', Boolean(me));
   $('enter').classList.toggle('hidden', !outside);
   $('create-form').classList.toggle('hidden', outside);

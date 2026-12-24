@@ -133,7 +133,7 @@ try {
   console.log('ok a payer without a trust path is told what to do');
 
   await open({ data });
-  await until(`return !$('signup').classList.contains('hidden')`, 'signup button');
+  await until(`return !$('signup').classList.contains('hidden') && !$('signin-hint').classList.contains('hidden')`, 'signup button');
   await shot('host-5-signed-out');
   await app(`$('signup').click()`);
   await until(`return $('status').textContent.includes('mock host: closed')`, 'signup request');
