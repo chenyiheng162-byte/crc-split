@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join, extname } from 'node:path';
 import { createPublicClient, http, parseAbiItem } from 'viem';
 import { gnosis } from 'viem/chains';
-import { HUB, encodeBill } from '../src/core.js';
+import { HUB, decodeBill } from '../src/core.js';
 import { buildPayment } from '../src/chain.js';
 
 const dist = new URL('../dist/', import.meta.url).pathname;
@@ -113,6 +113,27 @@ try {
   const pay = await run('window.sent.at(-1)');
   assert.ok(pay.some((t) => t.to.toLowerCase() === HUB.toLowerCase() && t.data.includes(Buffer.from('split:').toString('hex'))));
   console.log('ok pay button sends an annotated Hub transfer,', pay.length, 'call(s)');
+
+  await open({ me: pair.to });
+  await until(`return $('badge').textContent.startsWith('0x') && !$('recent').classList.contains('hidden')`, 'recent bills');
+  assert.equal(await app(`return $('recent-list').textContent`), 'Friday pizza');
+  console.log('ok organizer finds an earlier bill again');
+  await app(`$('title').value = 'Weekend trip'; $('mode').value = 'lines'; $('mode').dispatchEvent(new Event('change')); $('lines').value = 'Ana 0.01\\nBen 0.02'; $('create-form').requestSubmit();`);
+  await until(`return $('progress').textContent === '0 of 2 shares paid'`, 'uneven bill created');
+  assert.equal(await app(`return $('bill-share').textContent`), '0.03 CRC · 2 to pay');
+  const unevenLink = await app(`return $('link').value`);
+  const uneven = new URL(new URL(unevenLink).searchParams.get('url')).searchParams.get('data');
+  await open({ me: pair.from, data: uneven });
+  await until(`return $('pay').textContent === 'Pick your name first' && $('pay').disabled`, 'name needed');
+  await app(`$('line').value = '0'; $('line').dispatchEvent(new Event('change'));`);
+  assert.equal(await app(`return $('pay').textContent`), 'Pay 0.01 CRC');
+  await shot('uneven');
+  await app(`$('pay').click()`);
+  await until(`return $('status').textContent.includes('mock host: rejected')`, 'uneven payment request');
+  const pay2 = await run('window.sent.at(-1)');
+  const note = Buffer.from(`split:${decodeBill(uneven).id}:0`).toString('hex');
+  assert.ok(pay2.some((t) => t.to.toLowerCase() === HUB.toLowerCase() && t.data.includes(note)));
+  console.log('ok uneven bill: payer picks a name and the payment carries that line');
 
   const stranger = '0x000000000000000000000000000000000000bEEF';
   await open({ me: stranger, data });

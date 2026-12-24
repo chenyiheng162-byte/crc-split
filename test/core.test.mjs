@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { encodeAbiParameters, encodeEventTopics, parseAbi, decodeFunctionData } from 'viem';
 import { encodeCrcV2TransferData } from '@aboutcircles/sdk-utils';
-import { HUB, splitShare, newBillId, encodeBill, decodeBill, shareLink, annotationText, streamedAmount, collectPayments, reference, trustTx } from '../src/core.js';
+import { HUB, splitShare, newBillId, encodeBill, decodeBill, shareLink, annotationText, streamedAmount, collectPayments, reference, trustTx, parseLines, remaining, addPayments, summary, reminder } from '../src/core.js';
 
 const A = '0x000000000000000000000000000000000000dEaD';
 const B = '0x1111111111111111111111111111111111111111';
@@ -67,4 +67,41 @@ test('trust call targets the Hub with a 30 day expiry and rejects bad addresses'
   const { args } = decodeFunctionData({ abi: parseAbi(['function trust(address, uint96)']), data: tx.data });
   assert.deepEqual(args, [B, BigInt(1000 + 30 * 86400)]);
   for (const bad of ['', 'nope', '0x' + '0'.repeat(40), A, A.toLowerCase()]) assert.throws(() => trustTx(A, bad), bad);
+});
+
+const uneven = { to: A, id: bill.id, title: 'Trip', lines: [{ name: 'Ana', amount: 12n * E18 }, { name: 'Ben', amount: 30n * E18 }] };
+test('uneven lines parse, and ambiguous amounts are refused', () => {
+  assert.deepEqual(parseLines('Ana 12.50\n\n Ben: 30 \nMary Ann, 7,25\nZoë=3'), [
+    { name: 'Ana', amount: 125n * 10n ** 17n }, { name: 'Ben', amount: 30n * E18 },
+    { name: 'Mary Ann', amount: 725n * 10n ** 16n }, { name: 'Zoë', amount: 3n * E18 }]);
+  for (const bad of ['', 'Ana', '40', 'Ana 1,500', 'Ana 1 500', 'Ana 0', 'Ana -5', 'Ana 1.234', 'Ana 1\nana 2', `${'x'.repeat(21)} 1`, Array.from({ length: 13 }, (_, i) => `p${i}x 1`).join('\n')])
+    assert.throws(() => parseLines(bad), JSON.stringify(bad));
+});
+test('uneven bill round-trips and tampered lines are rejected', () => {
+  assert.deepEqual(decodeBill(encodeBill(uneven)), uneven);
+  assert.deepEqual(decodeBill(atob(encodeBill(uneven)), true), uneven);
+  const enc = (l) => Buffer.from(JSON.stringify({ v: 2, to: A, l, id: bill.id, t: '' })).toString('base64');
+  assert.ok(decodeBill(enc([['Ana', '1']])));
+  for (const l of [[], 'x', [['Ana', 1]], [['Ana', '0']], [['', '1']], [['Ana', '-1']], [[5, '1']], [null], Array(13).fill(['a', '1'])]) assert.equal(decodeBill(enc(l)), null, JSON.stringify(l));
+});
+test('uneven payments are matched per line, whoever pays', async () => {
+  const receipts = { t1: receipt(B, A, [12n * E18]), t2: receipt(C, A, [10n * E18]), t3: receipt(B, A, [5n * E18]), t4: receipt(C, A, [E18]) };
+  const rows = [row(B, 't1', reference(bill.id, 0)), row(C, 't2', reference(bill.id, 1)), row(B, 't3', reference(bill.id, 1)), row(C, 't4', reference(bill.id, 9)), row(C, 't4', reference(bill.id))];
+  const out = await collectPayments(uneven, rows, async (h) => receipts[h]);
+  assert.deepEqual(out.map((p) => [p.from, p.line, p.amount / E18, p.full]), [[B, 0, 12n, true], [C, 1, 10n, false], [B, 1, 5n, false]]);
+  assert.equal(remaining(uneven, out, C, 1), 15n * E18);
+  assert.deepEqual(summary(uneven, out), { paid: 1, total: 2, open: [{ name: 'Ben', amount: 15n * E18 }] });
+  assert.equal(reminder(uneven, out, 'https://l'), 'Trip: 1 of 2 paid. Still open: Ben 15 CRC.\nhttps://l');
+});
+test('equal bill: a partial payer owes only the rest, a full payer owes nothing', () => {
+  const list = [{ from: B, line: null, amount: 20n * E18 }, { from: C, line: null, amount: 31n * E18 }];
+  assert.equal(remaining(bill, list, B), 10n * E18);
+  assert.equal(remaining(bill, list, C.toUpperCase().replace('0X', '0x')), 0n);
+  assert.equal(remaining(bill, [], B), 30n * E18);
+});
+test('a payment confirmed locally is added once and settles the share', () => {
+  const first = addPayments(bill, [], [{ from: B, line: null, amount: 20n * E18, tx: 't1' }]);
+  assert.equal(first[0].full, false);
+  const both = addPayments(bill, first, [{ from: B, line: null, amount: 10n * E18, tx: 't2' }]);
+  assert.deepEqual([both.length, both[0].full, both[0].txs, first[0].txs], [1, true, ['t1', 't2'], ['t1']]);
 });

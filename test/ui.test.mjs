@@ -1,0 +1,89 @@
+// Page logic in a simulated DOM, with the wallet and the chain replaced by fakes. No browser, no network.
+import test, { mock } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { Window } from 'happy-dom';
+import { addPayments, decodeBill } from '../src/core.js';
+
+const ORG = '0x000000000000000000000000000000000000dEaD';
+const BEN = '0x1111111111111111111111111111111111111111';
+const E18 = 10n ** 18n;
+const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8').replace(/<script.*?<\/script>|<link .*?>/gs, '');
+const window = new Window({ url: 'https://app.example/' });
+window.document.write(html);
+// happy-dom has no Option constructor.
+function Option(text, value) {
+  return Object.assign(window.document.createElement('option'), { textContent: text, value });
+}
+const copied = [];
+for (const [k, value] of Object.entries({ window, document: window.document, location: window.location, localStorage: window.localStorage, Option, navigator: { clipboard: { writeText: async (t) => copied.push(t) } } }))
+  Object.defineProperty(globalThis, k, { value, configurable: true });
+
+let setWallet, openLink, chainRows = [], chainDown = false, moved = 0n;
+const sent = [];
+mock.module('@aboutcircles/miniapp-sdk', { namedExports: {
+  onWalletChange: (f) => { setWallet = f; }, onAppData: (f) => { openLink = f; }, isMiniappMode: () => true,
+  requestCreateAccount: async () => {}, sendTransactions: async (txs) => { sent.push(txs[0]); return ['0xaa']; } } });
+mock.module('../src/chain.js', { namedExports: {
+  profileName: async () => null,
+  payments: async (b) => { if (chainDown) throw new Error('down'); return { list: addPayments(b, [], chainRows), truncated: false }; },
+  buildPayment: async (from, b, amount, line) => { moved = amount; return [{ from, amount, line }]; },
+  waitReceipt: async () => ({ transactionHash: '0xaa' }) } });
+const core = await import('../src/core.js');
+mock.module('../src/core.js', { namedExports: { ...core, streamedAmount: () => moved } });
+console.error = () => {};
+await import('../src/main.js');
+
+const $ = (id) => document.getElementById(id);
+const settle = () => new Promise((r) => setTimeout(r, 60));
+const fire = (el, type) => el.dispatchEvent(new window.Event(type, { bubbles: true, cancelable: true }));
+const dataOf = (link) => new URL(new URL(link).searchParams.get('url')).searchParams.get('data');
+let uneven, equal;
+
+test('organizer makes both kinds of bill and finds them again', async () => {
+  setWallet(ORG);
+  $('title').value = 'Pizza'; $('total').value = '40'; $('people').value = '4';
+  fire($('create-form'), 'submit'); await settle();
+  equal = dataOf($('link').value);
+  assert.equal($('bill-share').textContent, '10 CRC each · 3 to pay');
+  assert.ok($('pay').classList.contains('hidden'));
+  $('title').value = 'Trip'; $('mode').value = 'lines'; fire($('mode'), 'change');
+  assert.ok($('equal-fields').classList.contains('hidden'));
+  $('lines').value = 'Ana 12.50\nBen 30';
+  fire($('create-form'), 'submit'); await settle();
+  uneven = dataOf($('link').value);
+  assert.deepEqual(decodeBill(uneven).lines.map((x) => x.name), ['Ana', 'Ben']);
+  assert.equal($('progress').textContent, '0 of 2 shares paid');
+  setWallet(ORG);
+  assert.equal($('recent-list').textContent, 'TripPizza');
+  $('remind').click(); await settle();
+  assert.match(copied.at(-1), /^Trip: 0 of 2 paid\. Still open: Ana 12\.5 CRC, Ben 30 CRC\.\nhttps:/);
+  setWallet(BEN);
+  assert.ok($('recent').classList.contains('hidden'));
+});
+test('payer picks a name, pays that line once, and cannot pay it again before the indexer catches up', async () => {
+  setWallet(BEN); openLink(atob(uneven)); await settle();
+  assert.equal($('pay').textContent, 'Pick your name first');
+  assert.equal($('pay').disabled, true);
+  $('line').value = '1'; fire($('line'), 'change');
+  assert.equal($('pay').textContent, 'Pay 30 CRC');
+  $('pay').click(); await settle();
+  assert.deepEqual(sent.at(-1), { from: BEN, amount: 30n * E18, line: 1 });
+  assert.equal($('progress').textContent, '1 of 2 shares paid');
+  assert.equal($('pay').disabled, true);
+  assert.equal($('line').options[2].disabled, true);
+});
+test('equal bill asks only for the rest, and stays closed while the chain cannot be read', async () => {
+  chainRows = [{ from: BEN, line: null, amount: 4n * E18, tx: '0x01' }];
+  openLink(atob(equal)); await settle();
+  assert.equal($('pay').textContent, 'Pay 6 CRC');
+  const before = sent.length;
+  chainRows = [{ from: BEN, line: null, amount: 10n * E18, tx: '0x02' }];
+  $('pay').click(); await settle();
+  assert.equal(sent.length, before);
+  assert.match($('status').textContent, /already paid/);
+  assert.equal($('pay').textContent, 'Paid ✓');
+  chainDown = true; openLink(atob(equal)); await settle();
+  assert.equal($('pay').disabled, true);
+  assert.match($('progress').textContent, /Could not read the chain/);
+});

@@ -18,9 +18,10 @@ export async function profileName(address) {
   }
 }
 
-export async function buildPayment(from, bill) {
-  const txData = hexToBytes(encodeCrcV2TransferData([reference(bill.id)], 0x0001));
-  const txs = await new TransferBuilder(circlesConfig[100]).constructAdvancedTransfer(getAddress(from), bill.to, bill.share, {
+/** `amount` defaults to the equal share; `line` is the person index on an uneven bill. */
+export async function buildPayment(from, bill, amount = bill.share, line = null) {
+  const txData = hexToBytes(encodeCrcV2TransferData([reference(bill.id, line)], 0x0001));
+  const txs = await new TransferBuilder(circlesConfig[100]).constructAdvancedTransfer(getAddress(from), bill.to, amount, {
     useWrappedBalances: true,
     txData,
   });

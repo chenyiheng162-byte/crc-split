@@ -1,5 +1,6 @@
 {
   "name": "crc-split",
+  "version": "0.2.0",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -7,7 +8,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --test test/*.test.mjs",
+    "test": "node --experimental-test-module-mocks --test test/*.test.mjs",
     "test:host": "vite build && node test/host.mjs",
     "test:live": "node test/live.mjs"
   },
@@ -20,6 +21,7 @@
     "viem": "^2.46.3"
   },
   "devDependencies": {
+    "happy-dom": "^21.0.4",
     "vite": "^6.0.0",
     "vite-plugin-node-polyfills": "^0.25.0"
   }
