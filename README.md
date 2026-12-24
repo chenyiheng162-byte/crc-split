@@ -2,7 +2,9 @@
 
 Split a bill in CRC, in equal shares or a different amount per person. The organizer shares one link (or QR), and each friend pays their part inside Circles. The page lists who has paid, read from Gnosis Chain.
 
-**[Try the demo](https://chenyiheng162-byte.github.io/crc-split/?demo=1)** (eight taps, no wallet) or **[watch it](https://chenyiheng162-byte.github.io/crc-split/demo.mp4)** (45 seconds, no sound). All people and payments in it are made up and nothing is sent.
+**Status:** tested with a mock wallet and simulated payments. Not yet tested with a real wallet payment. Start with a small amount.
+
+**[Try the demo](https://chenyiheng162-byte.github.io/crc-split/?demo=1)** (eight taps, no wallet) or **[watch it](https://chenyiheng162-byte.github.io/crc-split/demo.mp4)** (50 seconds, no sound). All people and payments in it are made up and nothing is sent.
 
 <img src="screenshots/organizer.png" width="260" alt="Organizer view"> <img src="screenshots/pick-a-name.png" width="260" alt="Payer picks a name"> <img src="screenshots/demo.png" width="260" alt="Demo mode">
 
@@ -17,12 +19,12 @@ A real payment needs two Circles accounts, because you cannot pay your own bill.
 - Runs as a mini app in the Circles host (`@aboutcircles/miniapp-sdk`). The host wallet signs; the app holds no keys.
 - Payments are trust-path transfers built with `TransferBuilder.constructAdvancedTransfer` (`@aboutcircles/sdk-transfers`).
 - Each payment carries a CrcV2 transfer annotation `split:<bill id>`, or `split:<bill id>:<line>` on a bill with different amounts.
-- "Paid" is counted only from the Hub `StreamCompleted` event of the annotated transaction, so a note alone cannot mark anyone as paid. There is no backend.
+- "Paid" is counted only from the Hub `StreamCompleted` event of the annotated transaction, so a note alone cannot mark anyone as paid. The app has no server of its own. It reads payments through the public Circles endpoint, so the list is only as quick as that endpoint.
 - A visitor without an account can open the host's create-account dialog from the bill page.
 - If there is no trust path, the payer is shown their address, and the organizer can trust it for 30 days (`Hub.trust`), with a plain-language warning first.
 
 ## Similar apps
-Bill splitting in CRC is not a new idea. Circles Garage lists SplitCircles and Circles Splitter (`crc-split.vercel.app`, unrelated to this project despite the similar name), and there is also [SplitCircle](https://github.com/amelie81/splitcircle). SplitCircle keeps a running group ledger on its own server. CRC Split is for a single bill: the whole bill is in the link, there is no server or group to join, and "paid" is read from the chain.
+Bill splitting in CRC is not a new idea. Circles Garage lists SplitCircles and Circles Splitter (`crc-split.vercel.app`, unrelated to this project despite the similar name), and there is also [SplitCircle](https://github.com/amelie81/splitcircle). SplitCircle keeps a running group ledger on its own server. CRC Split is for a single bill: the whole bill is in the link, there is no group to join and no server of ours, and "paid" is read from the chain.
 
 ## Limits
 - Anyone with a bill link can see the bill and who paid (chain data is public). The title and the names on a bill travel in the link only, so use nicknames if you share it widely.
@@ -45,6 +47,11 @@ npm run video       # records public/demo.mp4 from the demo (needs ffmpeg)
 npm run dev         # preview
 npm run build
 ```
+
+## New in 0.3.2
+- Inside Circles but signed out, the form says where to sign in before you create a bill. It used to say "Open this app inside Circles", which was no help there.
+- The demo shows Ben's earlier part payment on the list before it is his turn, and says where it came from.
+- The start page says what is different here, what friends need, and what has not been tested with a real wallet. A payer who opens a bill link sees that last point next to the Pay button.
 
 ## New in 0.3.1
 - The bill page names who still has to pay and how much, and says when a bill is settled.

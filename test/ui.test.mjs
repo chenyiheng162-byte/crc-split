@@ -300,3 +300,46 @@ test('a payer without a trust path can copy a message with the full address, and
   assert.ok($('ask').classList.contains('hidden'));
   pathless = false;
 });
+test('signed out inside Circles, the form says where to sign in, and the note goes away after signing in', async () => {
+  $('home').click();
+  inHost = true; setWallet(null);
+  assert.equal($('create-form').classList.contains('hidden'), false);
+  assert.equal($('create-signin').classList.contains('hidden'), false);
+  assert.ok($('how').classList.contains('hidden'));
+  $('mode').value = 'equal'; $('total').value = '40'; $('people').value = '4';
+  fire($('create-form'), 'submit'); await settle();
+  assert.equal($('status').textContent, 'Sign in to Circles first, so the app knows where the CRC should go. Use the sign-in button above this app.');
+  assert.ok($('bill').classList.contains('hidden'));
+  setWallet(ORG);
+  assert.ok($('create-signin').classList.contains('hidden'));
+  assert.equal($('status').textContent, '');
+  assert.equal($('total').value, '40'); // what was typed is still there
+  fire($('create-form'), 'submit'); await settle();
+  assert.equal($('bill-share').textContent, '10 CRC each · 3 to pay');
+  // In a plain browser tab there is no such button, so the page must not point at one.
+  $('home').click();
+  inHost = false; setWallet(null);
+  assert.ok($('create-signin').classList.contains('hidden'));
+  assert.equal($('how').classList.contains('hidden'), false);
+  assert.match($('tested').textContent, /Not yet tested with a real wallet payment/);
+  inHost = true;
+});
+test('a payer who comes straight from a link is told the app is untested; the organizer and a settled payer are not', async () => {
+  const hidden = () => $('untested').classList.contains('hidden');
+  chainRows = []; localStorage.clear();
+  inHost = false; setWallet(null);
+  openLink(atob(core.encodeBill({ ...decodeBill(equal), id: '00000000000000f1' }))); await settle();
+  assert.equal(hidden(), false); // plain browser tab, before going into Circles
+  assert.match($('untested').textContent, /not yet tested with a real wallet payment/);
+  inHost = true; setWallet(BEN); await settle();
+  assert.equal($('pay').textContent, 'Pay 10 CRC');
+  assert.equal(hidden(), false);
+  setWallet(ORG);
+  assert.equal(hidden(), true);
+  setWallet(BEN);
+  $('pay').click(); await settle(); await settle();
+  assert.equal($('pay').textContent, 'Paid ✓');
+  assert.equal(hidden(), true);
+  $('home').click();
+  assert.equal(hidden(), true);
+});

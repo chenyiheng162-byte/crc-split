@@ -47,6 +47,10 @@ test('demo: create, pay, decline, pay the rest, settle, start again', async () =
   await next('Open it as Ana');
   assert.equal($('badge').textContent, 'You are Ana');
   assert.equal($('pay').textContent, 'Pay 12.5 CRC');
+  // Ben's part payment is on the list, and explained, before anyone gets to Ben.
+  assert.match(step(), /^Step 3 of 6\. You are Ana\. Ben already paid 10 of 30 CRC, see the list\./);
+  assert.match($('payers').textContent, /^Ben · 0xDe30…0003 · 10 CRC \(partial\)$/i);
+  assert.equal($('open-shares').textContent, 'Still open: Ana 12.5 CRC, Ben 20 CRC');
   await payAndAnswer('no');
   assert.match($('status').textContent, /declined/);
   assert.equal($('pay').textContent, 'Pay 12.5 CRC');
@@ -56,8 +60,11 @@ test('demo: create, pay, decline, pay the rest, settle, start again', async () =
   assert.equal($('pay').textContent, 'Paid ✓');
   assert.equal($('progress').textContent, '1 of 2 shares paid');
 
+  assert.equal(step(), "Step 4 of 6. Ana's share is now marked as paid. Next is Ben, who paid 10 of 30 CRC earlier.");
+  assert.equal($('open-shares').textContent, 'Still open: Ben 20 CRC');
+
   await next('Open it as Ben');
-  assert.match(step(), /10 of 30 CRC is already paid, so only 20 is asked/);
+  assert.match(step(), /^Step 5 of 6\. You are Ben\. In this demo you paid 10 of 30 CRC earlier, so the page asks for the remaining 20\./);
   assert.equal((await payAndAnswer('yes'))[0], '20 CRC');
   await next('Back to Mia');
   assert.equal($('progress').textContent, '2 of 2 shares paid');
@@ -70,10 +77,24 @@ test('demo: an equal bill for more people ends with an honest count', async () =
   $('mode').value = 'equal'; $('mode').dispatchEvent(new window.Event('change', { bubbles: true }));
   $('create-form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })); await settle();
   assert.equal($('bill-share').textContent, '30 CRC each · 3 to pay');
-  await next('Open it as Ana'); await payAndAnswer('yes');
+  await next('Open it as Ana');
+  assert.match($('payers').textContent, /^Ben \(0xDe30…0003\) · 10 CRC \(partial\)$/i); // the guide calls him Ben, so the list does too
+  await payAndAnswer('yes');
   await next('Open it as Ben'); await payAndAnswer('yes');
   await next('Back to Mia');
   assert.match(step(), /2 of 3 have paid/);
+});
+test('demo: a share too small for a part payment is not said to be partly paid', async () => {
+  await next('Start again');
+  $('mode').value = 'lines'; $('mode').dispatchEvent(new window.Event('change', { bubbles: true }));
+  $('lines').value = 'Ana 5\nBen 0.02';
+  $('create-form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })); await settle();
+  await next('Open it as Ana');
+  assert.equal(step(), 'Step 3 of 6. You are Ana. Check your amount and who gets it, then press Pay.');
+  await payAndAnswer('yes');
+  assert.equal(step(), "Step 4 of 6. Ana's share is now marked as paid. Next is Ben.");
+  await next('Open it as Ben');
+  assert.equal(step(), 'Step 5 of 6. You are Ben. Check your amount and who gets it, then press Pay.');
 });
 test('demo: the real wallet, the real chain and the device storage were never used', () => {
   assert.deepEqual(touched, []);

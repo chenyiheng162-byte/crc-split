@@ -42,10 +42,10 @@ try {
   await until(`document.getElementById('progress').textContent === '0 of 2 shares paid'`);
   await tap('#demo-next', 4);
   await ready('Pay 12.5 CRC');
-  await tap('#pay', 4);
+  await tap('#pay', 6);
   await wallet();
-  await until(`document.getElementById('pay').textContent === 'Paid ✓'`);
-  await tap('#demo-next', 4);
+  await until(`document.getElementById('pay').textContent === 'Paid ✓' && !document.getElementById('demo-next').classList.contains('hidden')`);
+  await tap('#demo-next', 5);
   await ready('Pay 20 CRC');
   await tap('#pay', 5);
   await wallet();

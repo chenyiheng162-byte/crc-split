@@ -19,23 +19,24 @@ export function guideStep(bill, me, list) {
   if (!bill) return { n: 1, text: `You are ${ORGANIZER.name} and you paid for everyone. The form is filled in. Press "Create bill link".` };
   const people = friends(bill);
   const left = people.map((p) => remaining(bill, list, p.address, p.line));
+  const full = (i) => (bill.lines ? bill.lines[people[i].line].amount : bill.share);
+  /** "10 of 30 CRC" when this friend paid a part, otherwise ''. */
+  const part = (i) => (people[i] && left[i] && left[i] < full(i) ? `${formatCrc(full(i) - left[i])} of ${formatCrc(full(i))} CRC` : '');
   const here = people.findIndex((p) => p.address === me);
   if (here < 0) {
     if (left[0]) return { n: 2, text: `The bill is ready. ${ORGANIZER.name} would now send the link to the group.`, action: `Open it as ${people[0].name}`, go: people[0] };
-    if (left[1]) return { n: 4, text: `${people[0].name}'s payment is on the list.`, action: `Open it as ${people[1].name}`, go: people[1] };
+    if (left[1]) return { n: 4, text: `${people[0].name}'s share is now marked as paid.`, action: `Open it as ${people[1].name}`, go: people[1] };
     const s = summary(bill, list);
     return { n: 6, text: s.paid === s.total ? 'Everyone has paid and the bill is settled. That is the whole flow.' : `${s.paid} of ${s.total} have paid. The reminder button writes a message for the rest. That is the whole flow.`, action: 'Start again', restart: true };
   }
   const p = people[here];
   if (left[here]) {
-    const full = bill.lines ? bill.lines[p.line].amount : bill.share;
-    const part = full - left[here];
-    return { n: here ? 5 : 3, text: part > 0n
-      ? `You are ${p.name}. ${formatCrc(part)} of ${formatCrc(full)} CRC is already paid, so only ${formatCrc(left[here])} is asked. Press Pay.`
-      : `You are ${p.name}. Check the amount and who gets it, then press Pay.` };
+    if (part(here)) return { n: here ? 5 : 3, text: `You are ${p.name}. In this demo you paid ${part(here)} earlier, so the page asks for the remaining ${formatCrc(left[here])}. Press Pay.` };
+    const other = here === 0 && part(1) ? ` ${people[1].name} already paid ${part(1)}, see the list.` : '';
+    return { n: here ? 5 : 3, text: `You are ${p.name}.${other} Check your amount and who gets it, then press Pay.` };
   }
   const next = people.findIndex((_, i) => left[i]);
-  if (next >= 0) return { n: 4, text: `Paid, and ${p.name} cannot be charged again. ${people[next].name} is next.`, action: `Open it as ${people[next].name}`, go: people[next] };
+  if (next >= 0) return { n: 4, text: `${p.name}'s share is now marked as paid. Next is ${people[next].name}${part(next) ? `, who paid ${part(next)} earlier` : ''}.`, action: `Open it as ${people[next].name}`, go: people[next] };
   return { n: 6, text: 'Paid. See how it looks for the organizer.', action: `Back to ${ORGANIZER.name}`, go: ORGANIZER };
 }
 
@@ -67,7 +68,7 @@ export function demoWallet(ask, delay = 700) {
     waitReceipt: async (hash) => { await wait(); return { transactionHash: hash }; },
     movedAmount: (receipt) => rows.find((r) => r.tx === receipt.transactionHash)?.amount ?? 0n,
     txKnown: async () => true,
-    /** The second friend paid a third earlier, to show that only the rest is asked. */
+    /** The second friend pays a third while the first one opens the link, to show that only the rest is asked later. */
     seedPartial(bill) {
       const p = friends(bill)[1];
       if (!p || rows.some((r) => r.bill === bill.id && r.from === p.address)) return;

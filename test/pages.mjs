@@ -4,9 +4,10 @@ import assert from 'node:assert/strict';
 import { openChrome, problems, serve } from './chrome.mjs';
 
 const server = await serve(`<!doctype html><meta name="viewport" content="width=device-width"><body style="margin:0"><iframe id="f" style="width:100%;height:100vh;border:0;display:block"></iframe><script>
-  // A Circles host with a signed-in payer.
-  addEventListener('message', (e) => { if (e.data.type === 'request_address') e.source.postMessage({ type: 'wallet_connected', address: '0x1111111111111111111111111111111111111111' }, '*'); });
-  document.getElementById('f').src = '/?data=' + encodeURIComponent(new URLSearchParams(location.search).get('data'));
+  // A Circles host with a signed-in payer, or with nobody signed in (?out).
+  const q = new URLSearchParams(location.search);
+  addEventListener('message', (e) => { if (e.data.type === 'request_address') e.source.postMessage(q.has('out') ? { type: 'wallet_disconnected' } : { type: 'wallet_connected', address: '0x1111111111111111111111111111111111111111' }, '*'); });
+  document.getElementById('f').src = '/' + (q.get('data') ? '?data=' + encodeURIComponent(q.get('data')) : '');
 </script>`);
 const base = `${server.base}/`;
 const chrome = await openChrome();
@@ -37,6 +38,7 @@ try {
 
   await open('');
   assert.equal(await run(`!document.getElementById('try').classList.contains('hidden')`), true);
+  assert.match(await text('tested'), /Not yet tested with a real wallet payment/);
   await look('1-start');
   await run(`document.querySelector('#try a').click()`);
   await until(`location.search === '?demo=1' && document.getElementById('badge')?.textContent === 'You are Mia'`, 'demo opens');
@@ -48,12 +50,15 @@ try {
   await look('3-demo-bill-ready');
   await click('demo-next');
   await until(`document.getElementById('pay').textContent === 'Pay 12.5 CRC' && !document.getElementById('pay').disabled`, 'Ana');
+  assert.equal(await run(`document.getElementById('untested').classList.contains('hidden')`), true); // nothing is paid in the demo
   await look('4-demo-ana');
   await click('pay');
   await until(`document.getElementById('wallet').open`, 'pretend wallet');
   await look('5-demo-pretend-wallet');
   await click('wallet-yes');
   await until(`document.getElementById('pay').textContent === 'Paid ✓'`, 'Ana paid');
+  assert.equal(await text('open-shares'), 'Still open: Ben 20 CRC');
+  assert.match(await text('payers'), /Ben · 0xde30…0003 · 10 CRC \(partial\)/i);
   await look('6-demo-ana-paid');
   await click('demo-next');
   await until(`document.getElementById('pay').textContent === 'Pay 20 CRC' && !document.getElementById('pay').disabled`, 'Ben pays only the rest');
@@ -82,6 +87,7 @@ try {
   assert.equal(await run(`document.getElementById('open').href.startsWith('https://circles.gnosis.io/playground?url=')`), true);
   await until(`/Could not read/.test(document.getElementById('progress').textContent)`, 'blocked chain');
   assert.equal(await run(`document.getElementById('pay').disabled`), true);
+  assert.equal(await run(`!document.getElementById('untested').classList.contains('hidden')`), true); // payers skip the start page
   await look('10-old-link-without-wallet');
 
   // The longest names and title the app accepts, without a space to break at.
@@ -95,6 +101,16 @@ try {
   assert.deepEqual(await run(`(${problems})(document.getElementById('f').contentWindow)`), []);
   await chrome.shot('12-longest-names-payer');
   console.log('ok screen 12-longest-names-payer');
+
+  // Signed out inside Circles: the form points at the sign-in button of the host.
+  await cdp('Page.navigate', { url: `${base}host?out=1` });
+  await until(`${el('badge')}?.textContent === 'Not signed in' && !${el('create-signin')}.classList.contains('hidden')`, 'signed out in the host');
+  assert.deepEqual(await run(`(${problems})(document.getElementById('f').contentWindow)`), []);
+  await run(`${el('total')}.value = '40'; ${el('create-form')}.requestSubmit()`);
+  await until(`${el('status')}.textContent.startsWith('Sign in to Circles first')`, 'sign-in message');
+  assert.deepEqual(await run(`(${problems})(document.getElementById('f').contentWindow)`), []);
+  await chrome.shot('12b-signed-out-create');
+  console.log('ok screen 12b-signed-out-create');
   await open('?demo=1');
   await run(`document.getElementById('lines').value = '${'W'.repeat(20)} 999999.99\\n${'M'.repeat(20)} 999999.99'; document.getElementById('create-form').requestSubmit()`);
   await until(`document.getElementById('demo-next').textContent.startsWith('Open it as W')`, 'long demo bill');

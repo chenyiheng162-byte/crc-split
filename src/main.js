@@ -49,6 +49,7 @@ const store = {
 const sentFor = (b) => store.get(`sent:${b.id}`).filter((s) => isAddress(s?.from ?? '') && /^0x[0-9a-f]+$/i.test(s.tx) && (b.lines ? Boolean(b.lines[s.line]) : s.line === null));
 const saveSent = (b, list) => store.set(`sent:${b.id}`, list);
 const myWaiting = () => waiting.find((s) => s.from === me);
+const SIGN_IN = 'Sign in to Circles first, so the app knows where the CRC should go. Use the sign-in button above this app.';
 const LOST = 'The network does not know a payment you sent from here over an hour ago. Check your wallet history. If nothing left your account, you can pay again.';
 
 function status(text, kind = 'info') {
@@ -136,10 +137,13 @@ function refreshButtons() {
   $('share').classList.toggle('hidden', !own);
   $('allow').classList.toggle('hidden', !own || DEMO);
   for (const id of ['signup', 'signin-hint']) $(id).classList.toggle('hidden', Boolean(me) || outside);
+  // Payers arrive straight from a link and never see the start page, so they get its warning here.
+  $('untested').classList.toggle('hidden', !bill || own || DEMO || due() === 0n);
   $('try').classList.toggle('hidden', Boolean(me));
   $('enter').classList.toggle('hidden', !outside);
   $('create-form').classList.toggle('hidden', outside);
   $('how').classList.toggle('hidden', !outside);
+  $('create-signin').classList.toggle('hidden', Boolean(me) || outside);
   $('home').disabled = busy;
   const stuck = Boolean(noPath && noPath.bill === bill && noPath.from === me && due() !== 0n);
   $('ask').classList.toggle('hidden', !stuck);
@@ -201,7 +205,9 @@ async function refresh({ quiet = false } = {}) {
     $('payers').replaceChildren(
       ...list.map((p) => {
         const label = (who) => `${p.line === null ? '' : `${shown.lines[p.line].name} · `}${who} · ${formatCrc(p.amount)} CRC ${p.full ? '✓' : '(partial)'}`;
-        const li = row(label(short(p.from)), p.tx);
+        // An equal bill has no names, so the demo adds the ones its guide uses.
+        const friend = DEMO && p.line === null && friends(shown).find((f) => f.address === p.from);
+        const li = row(label(friend ? `${friend.name} (${short(p.from)})` : short(p.from)), p.tx);
         if (!DEMO) io.profileName(p.from).then((name) => { if (name) li.firstChild.textContent = label(`${name} (${short(p.from)})`); });
         return li;
       }),
@@ -241,7 +247,7 @@ $('create-form').addEventListener('input', preview);
 $('create-form').addEventListener('submit', (ev) => {
   ev.preventDefault();
   try {
-    if (!me) throw new Error('Open this app inside Circles so it knows where the money should go.');
+    if (!me) throw new Error(io.isMiniappMode() ? SIGN_IN : 'Open this app inside Circles so it knows where the money should go.');
     const made = { to: me, id: newBillId(), title: $('title').value.trim().slice(0, 60), ...readForm() };
     remember(made);
     load(made);
@@ -414,7 +420,7 @@ $('demo-next').addEventListener('click', () => {
     return goHome();
   }
   const { address, line } = nextStep.go;
-  if (bill && friends(bill)[1]?.address === address) io.seedPartial(bill);
+  if (bill) io.seedPartial(bill);
   $('line').value = line == null ? '' : String(line);
   status('');
   io.become(address);
@@ -431,6 +437,7 @@ function askPretendWallet({ amount, to }) {
 if (DEMO) {
   document.title = 'Demo · CRC Split';
   $('demo').classList.remove('hidden');
+  $('links').classList.add('hidden'); // no link to a video of the demo inside the demo
   $('title').value = SAMPLE.title;
   $('lines').value = SAMPLE.lines;
   $('total').value = SAMPLE.total;
@@ -446,6 +453,7 @@ io.onWalletChange((address) => {
   me = address ? getAddress(address) : null;
   const persona = DEMO && [ORGANIZER, ...(bill ? friends(bill) : [])].find((p) => p.address === me);
   $('badge').textContent = persona ? `You are ${persona.name}` : me ? short(me) : io.isMiniappMode() ? 'Not signed in' : 'No wallet here';
+  if (me && $('status').textContent === SIGN_IN) status('');
   noteOwn();
   refreshButtons();
   showRecent();
