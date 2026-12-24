@@ -1,7 +1,7 @@
 import { onWalletChange, sendTransactions, isMiniappMode, onAppData, requestCreateAccount } from '@aboutcircles/miniapp-sdk';
 import QRCode from 'qrcode';
 import { getAddress } from 'viem';
-import { splitShare, formatCrc, newBillId, decodeBill, shareLink, streamedAmount, trustTx, remaining, TRUST_DAYS } from './core.js';
+import { splitShare, formatCrc, newBillId, decodeBill, encodeBill, shareLink, streamedAmount, trustTx, remaining, TRUST_DAYS } from './core.js';
 import { buildPayment, payments, profileName, waitReceipt } from './chain.js';
 
 const $ = (id) => document.getElementById(id);
@@ -10,7 +10,32 @@ let me = null;
 let bill = null;
 let busy = false;
 let paid = []; // payments found on chain for this bill
+let waiting = []; // accounts whose payment from this device has no receipt yet
 const demo = new URLSearchParams(location.search).has('demo');
+
+/** localStorage that survives being blocked: values then live for this visit only. */
+const memory = new Map();
+const store = {
+  get(key) {
+    try { return memory.get(key) ?? JSON.parse(localStorage.getItem(`crc-split:${key}`)) ?? []; } catch { return memory.get(key) ?? []; }
+  },
+  set(key, value) {
+    memory.set(key, value);
+    try { localStorage.setItem(`crc-split:${key}`, JSON.stringify(value)); } catch { /* kept in memory */ }
+  },
+};
+const sentFor = (b) => store.get(`sent:${b.id}`);
+
+/** Bills created on this device, so the organizer can come back to them. */
+function showMine() {
+  const mine = store.get('bills').map((raw) => [raw, decodeBill(raw)]).filter(([, b]) => b);
+  $('mine').classList.toggle('hidden', !mine.length);
+  $('mine-list').replaceChildren(...mine.map(([raw, b]) => {
+    const li = document.createElement('li');
+    li.append(Object.assign(document.createElement('a'), { href: `?data=${encodeURIComponent(raw)}`, textContent: `${b.title || 'Shared bill'} · ${formatCrc(b.share)} CRC each` }));
+    return li;
+  }));
+}
 
 function status(text, kind = 'info') {
   $('status').textContent = text;
@@ -37,8 +62,9 @@ function refreshButtons() {
   $('pay').classList.toggle('hidden', !bill || own);
   const due = bill && me ? remaining(bill, paid, me) : 0n;
   const settled = Boolean(bill && me && !own && due === 0n);
-  $('pay').disabled = !me || busy || settled;
-  $('pay').textContent = !me ? 'Open in Circles to pay' : settled ? 'You paid your share ✓' : bill ? `Pay ${bill.share === due ? '' : 'the remaining '}${formatCrc(due)} CRC` : 'Pay';
+  const confirming = waiting.includes(me);
+  $('pay').disabled = !me || busy || settled || confirming;
+  $('pay').textContent = !me ? 'Open in Circles to pay' : settled ? 'You paid your share ✓' : confirming ? 'Your payment is confirming…' : bill ? `Pay ${bill.share === due ? '' : 'the remaining '}${formatCrc(due)} CRC` : 'Pay';
   $('signup').classList.toggle('hidden', Boolean(me) || !isMiniappMode());
   $('allow').classList.toggle('hidden', !own);
 }
@@ -47,8 +73,10 @@ async function refresh() {
   if (!bill) return;
   if (!demo) $('progress').textContent = 'Checking the chain…';
   try {
-    const { list, truncated } = demo ? { list: paid, truncated: false } : await payments(bill);
+    const read = demo ? { list: paid } : await payments(bill, sentFor(bill));
+    const { list, truncated } = read;
     paid = list;
+    waiting = read.waiting ?? [];
     refreshButtons();
     const full = list.filter((p) => p.full).length;
     $('progress').textContent = `${full} of ${bill.people - 1} shares paid${truncated ? ' (only recent history checked)' : ''}`;
@@ -76,7 +104,9 @@ $('create-form').addEventListener('submit', (ev) => {
     if (!me) throw new Error('Open this app inside Circles so it knows where the money should go.');
     const people = Number($('people').value);
     bill = { to: me, share: splitShare($('total').value, people), people, id: newBillId(), title: $('title').value.trim().slice(0, 60) };
+    store.set('bills', [encodeBill(bill), ...store.get('bills')].slice(0, 30));
     status('');
+    $('share').open = true;
     showBill();
   } catch (e) {
     status(e.message, 'error');
@@ -94,13 +124,17 @@ $('pay').addEventListener('click', async () => {
   refreshButtons();
   try {
     // Read the chain again first, so nobody pays the same share twice from an old page.
-    paid = (await payments(bill)).list;
+    const now = await payments(bill, sentFor(bill));
+    paid = now.list;
+    waiting = now.waiting;
+    if (waiting.includes(me)) { status('Your last payment is still confirming. Nothing new was sent.'); return; }
     const due = remaining(bill, paid, me);
     if (due === 0n) { status('You already paid your share.', 'success'); return; }
     status('Finding a trust path…');
     const txs = await buildPayment(me, { ...bill, share: due });
     status(`Confirm in your wallet: ${formatCrc(due)} CRC to ${$('bill-to').textContent}.`);
     const hashes = await sendTransactions(txs);
+    store.set(`sent:${bill.id}`, [...sentFor(bill), { from: me, tx: hashes.at(-1), at: Date.now() }]);
     status('Waiting for confirmation…');
     const receipt = await waitReceipt(hashes.at(-1));
     // A smart-account bundle can succeed while our own call inside it reverted, so check the Hub event.
@@ -165,6 +199,7 @@ onWalletChange((address) => {
 
 function load(b) {
   paid = [];
+  waiting = [];
   if (!b) return status('This bill link is not valid.', 'error');
   bill = b;
   showBill();
@@ -181,5 +216,6 @@ if (demo) {
   showBill();
 } else {
   if (fromUrl) load(decodeBill(fromUrl));
+  else showMine();
   onAppData((data) => load(decodeBill(data, true)));
 }

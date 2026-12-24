@@ -89,6 +89,20 @@ export function streamedAmount(receipt, from, to) {
   return sum;
 }
 
+/**
+ * Payments this device sent, which the indexer may not list yet. `sent`: [{ from, tx, at }].
+ * Returns rows for mined ones, and in `waiting` the payers whose payment has no receipt and is younger than an hour.
+ */
+export async function ownRows(bill, sent, findReceipt, now = Date.now()) {
+  const rows = [];
+  const waiting = [];
+  for (const s of sent) {
+    if (await findReceipt(s.tx)) rows.push({ own: true, from: s.from, to: bill.to, transactionHash: s.tx });
+    else if (now - s.at < 3600_000) waiting.push(s.from);
+  }
+  return { rows, waiting };
+}
+
 /** What `me` still owes on this bill. The organizer owes nothing. */
 export function remaining(bill, list, me) {
   if (!me || me === bill.to) return 0n;
@@ -99,14 +113,15 @@ export function remaining(bill, list, me) {
 /**
  * Matches annotation rows to real on-chain amounts. The annotation only finds candidate
  * transactions; money is counted from the Hub event, so a fake note cannot mark anyone paid.
+ * Rows with `own: true` are payments this device sent; they need no note because we know the bill.
  */
 export async function collectPayments(bill, rows, getReceipt) {
   const seen = new Set();
   const paid = new Map();
   for (const r of rows) {
-    if (annotationText(r.data) !== reference(bill.id)) continue;
+    if (!r.own && annotationText(r.data) !== reference(bill.id)) continue;
     if (r.to.toLowerCase() !== bill.to.toLowerCase() || r.from.toLowerCase() === bill.to.toLowerCase()) continue;
-    const key = `${r.transactionHash}:${r.from.toLowerCase()}`;
+    const key = `${r.transactionHash}:${r.from}`.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
     const amount = streamedAmount(await getReceipt(r.transactionHash), r.from, bill.to);

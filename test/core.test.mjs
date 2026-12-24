@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { encodeAbiParameters, encodeEventTopics, parseAbi, decodeFunctionData } from 'viem';
 import { encodeCrcV2TransferData } from '@aboutcircles/sdk-utils';
-import { HUB, splitShare, newBillId, encodeBill, decodeBill, shareLink, annotationText, streamedAmount, collectPayments, reference, trustTx, remaining } from '../src/core.js';
+import { HUB, splitShare, newBillId, encodeBill, decodeBill, shareLink, annotationText, streamedAmount, collectPayments, reference, trustTx, remaining, ownRows } from '../src/core.js';
 
 const A = '0x000000000000000000000000000000000000dEaD';
 const B = '0x1111111111111111111111111111111111111111';
@@ -75,4 +75,17 @@ test('remaining share: nothing, part, all, organizer, nobody signed in', () => {
   assert.equal(remaining(bill, list, C), 0n);
   assert.equal(remaining(bill, [], A), 0n);
   assert.equal(remaining(bill, [], null), 0n);
+});
+test('a payment this device sent counts before the indexer lists it, once, and only from the Hub event', async () => {
+  const receipts = { '0xAA': receipt(B, A, [30n * E18]), '0xbb': { status: 'reverted', logs: [] } };
+  const find = async (h) => receipts[h] ?? null;
+  const own = await ownRows(bill, [{ from: B, tx: '0xAA', at: 0 }, { from: C, tx: '0xbb', at: 0 }], find, 1000);
+  assert.deepEqual(own.waiting, []);
+  const early = await collectPayments(bill, own.rows, find);
+  assert.deepEqual(early.map((p) => [p.from, p.amount]), [[B, 30n * E18]]);
+  assert.equal(remaining(bill, early, B), 0n);
+  const later = await collectPayments(bill, [...own.rows, row(B, '0xaa')], find);
+  assert.equal(later[0].amount, 30n * E18);
+  assert.equal((await ownRows(bill, [{ from: B, tx: '0xcc', at: 0 }], find, 1000)).waiting.join(), B);
+  assert.equal((await ownRows(bill, [{ from: B, tx: '0xcc', at: 0 }], find, 3600_000)).waiting.length, 0);
 });

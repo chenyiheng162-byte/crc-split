@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join, extname } from 'node:path';
 import { createPublicClient, http, parseAbiItem } from 'viem';
 import { gnosis } from 'viem/chains';
-import { HUB, encodeBill } from '../src/core.js';
+import { HUB, encodeBill, streamedAmount } from '../src/core.js';
 import { buildPayment } from '../src/chain.js';
 
 const dist = new URL('../dist/', import.meta.url).pathname;
@@ -24,7 +24,7 @@ const server = createServer((req, res) => {
         addEventListener('message', (e) => {
           const d = e.data, post = (m) => e.source.postMessage(m, '*');
           if (d.type === 'request_address') post(q.get('me') ? { type: 'wallet_connected', address: q.get('me') } : { type: 'wallet_disconnected' });
-          if (d.type === 'send_transactions') { sent.push(d.transactions); post({ type: 'tx_rejected', reason: 'mock host: rejected', requestId: d.requestId }); }
+          if (d.type === 'send_transactions') { sent.push(d.transactions); post(q.get('hash') ? { type: 'tx_success', hashes: [q.get('hash')], requestId: d.requestId } : { type: 'tx_rejected', reason: 'mock host: rejected', requestId: d.requestId }); }
           if (d.type === 'request_create_account') { window.signupAsked = true; post({ type: 'auth_rejected', reason: 'mock host: closed', requestId: d.requestId }); }
         });
         f.src = '/' + (q.has('demo') ? '?demo' : '') + (q.get('data') ? '?data=' + encodeURIComponent(q.get('data')) : '');
@@ -51,7 +51,9 @@ const logs = await client.getLogs({ address: HUB, fromBlock: head - 60000n, toBl
 let pair;
 for (const l of logs.slice(-80).reverse()) {
   if (l.args.from === l.args.to) continue;
-  try { await buildPayment(l.args.from, { to: l.args.to, share: 10n ** 16n, id: 'feedfacecafebeef' }); pair = l.args; break; } catch {}
+  try { await buildPayment(l.args.from, { to: l.args.to, share: 10n ** 16n, id: 'feedfacecafebeef' });
+    if (streamedAmount(await client.getTransactionReceipt({ hash: l.transactionHash }), l.args.from, l.args.to) < 10n ** 16n) continue;
+    pair = { ...l.args, tx: l.transactionHash }; break; } catch {}
 }
 assert.ok(pair, 'no live payer/payee pair found');
 
@@ -103,6 +105,12 @@ try {
   assert.equal(trust[0].to, HUB);
   console.log('ok trust button sends one Hub call');
 
+  await open({ me: pair.to });
+  await until(`return $('mine-list').textContent.includes('Friday pizza')`, 'bill list');
+  await app(`$('mine-list').querySelector('a').click()`);
+  await until(`return $('bill-title').textContent === 'Friday pizza' && $('progress').textContent.includes('shares paid')`, 'reopened bill');
+  console.log('ok the organizer finds the bill again after leaving');
+
   const data = new URL(new URL(link).searchParams.get('url')).searchParams.get('data');
   await open({ me: pair.from, data });
   await until(`return $('pay').textContent === 'Pay 0.01 CRC' && !$('pay').disabled`, 'payer view');
@@ -113,6 +121,22 @@ try {
   const pay = await run('window.sent.at(-1)');
   assert.ok(pay.some((t) => t.to.toLowerCase() === HUB.toLowerCase() && t.data.includes(Buffer.from('split:').toString('hex'))));
   console.log('ok pay button sends an annotated Hub transfer,', pay.length, 'call(s)');
+
+  // The host answers with an old real transfer between the same two people. The indexer never lists it for this bill,
+  // so this is the "indexer is behind" case: the receipt alone must settle the share and keep the button locked.
+  const settled = `return $('pay').textContent === 'You paid your share ✓' && $('pay').disabled && $('progress').textContent === '1 of 3 shares paid'`;
+  await open({ me: pair.from, data, hash: pair.tx });
+  await until(`return $('pay').textContent === 'Pay 0.01 CRC' && !$('pay').disabled`, 'payer view before paying');
+  await app(`$('pay').click()`);
+  await until(settled, 'settled from the receipt');
+  await open({ me: pair.from, data });
+  await until(settled, 'still settled after a reload');
+  console.log('ok a confirmed payment locks the button while the indexer is behind, also after a reload');
+  await run(`(() => { for (const k of Object.keys(localStorage)) if (k.startsWith('crc-split:sent:')) localStorage.setItem(k, JSON.stringify([{ from: '${pair.from}', tx: '0x${'ab'.repeat(32)}', at: Date.now() }])); })()`);
+  await open({ me: pair.from, data });
+  await until(`return $('pay').textContent === 'Your payment is confirming…' && $('pay').disabled`, 'unmined payment');
+  await run('localStorage.clear()');
+  console.log('ok an unmined payment keeps the button locked');
 
   const stranger = '0x000000000000000000000000000000000000bEEF';
   await open({ me: stranger, data });
