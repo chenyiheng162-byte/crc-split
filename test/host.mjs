@@ -129,6 +129,7 @@ try {
   await until(`return $('status').className.includes('error')`, 'no-path error');
   console.log('stranger error:', await app(`return $('status').textContent`));
   assert.ok((await app(`return $('status').textContent`)).includes('allow your address'));
+  assert.equal(await app(`return $('ask').classList.contains('hidden')`), false);
   await shot('host-4-no-trust-path');
   console.log('ok a payer without a trust path is told what to do');
 

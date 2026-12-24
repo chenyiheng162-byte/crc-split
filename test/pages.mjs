@@ -64,6 +64,7 @@ try {
   await until(`document.getElementById('demo-next').textContent === 'Back to Mia' && !document.getElementById('home').disabled`, 'Ben paid');
   await click('demo-next');
   await until(`document.getElementById('progress').textContent === '2 of 2 shares paid' && document.getElementById('badge').textContent === 'You are Mia'`, 'settled');
+  assert.equal(await text('open-shares'), 'Everyone has paid. This bill is settled.');
   await look('8-demo-settled');
   await run(`document.querySelectorAll('details').forEach((d) => { if (!d.classList.contains('hidden')) d.open = true; })`);
   await look('9-demo-qr');

@@ -256,6 +256,18 @@ export function summary(bill, list) {
   return { paid: total - open.length, total, open };
 }
 
+/** Who still has to pay, for the bill page. Empty on an equal bill with open shares: nobody is named there. */
+export function openShares(bill, list) {
+  const { open, paid, total } = summary(bill, list);
+  if (paid >= total) return 'Everyone has paid. This bill is settled.';
+  return open.length ? `Still open: ${open.map((x) => `${x.name} ${formatCrc(x.amount)} CRC`).join(', ')}` : '';
+}
+
+/** Message a payer can send when Circles finds no path to the organizer. The full address is what the organizer needs. */
+export function pathRequest(bill, payer, link) {
+  return `I could not pay my part of "${bill.title || 'Shared bill'}" yet: Circles found no way to move my CRC to you. If you know me, open the bill, tap "A friend cannot pay? Allow their CRC" and paste my address:\n${payer}\n${link}`;
+}
+
 /** Plain-text reminder the organizer can paste into a group chat. */
 export function reminder(bill, list, link) {
   const { open, paid, total } = summary(bill, list);

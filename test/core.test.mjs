@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { encodeAbiParameters, encodeEventTopics, parseAbi, decodeFunctionData } from 'viem';
 import { encodeCrcV2TransferData } from '@aboutcircles/sdk-utils';
-import { HUB, splitShare, newBillId, encodeBill, decodeBill, shareLink, annotationText, streamedAmount, collectPayments, reference, trustTx, parseLines, remaining, addPayments, summary, reminder, formatCrc, isDemoAddress, ownPayments } from '../src/core.js';
+import { HUB, splitShare, newBillId, encodeBill, decodeBill, shareLink, annotationText, streamedAmount, collectPayments, reference, trustTx, parseLines, remaining, addPayments, summary, reminder, openShares, formatCrc, isDemoAddress, ownPayments } from '../src/core.js';
 
 const A = '0x000000000000000000000000000000000000dEaD';
 const B = '0x1111111111111111111111111111111111111111';
@@ -112,6 +112,9 @@ test('uneven payments are matched per line, whoever pays', async () => {
   assert.equal(remaining(uneven, out, C, 1), 15n * E18);
   assert.deepEqual(summary(uneven, out), { paid: 1, total: 2, open: [{ name: 'Ben', amount: 15n * E18 }] });
   assert.equal(reminder(uneven, out, 'https://l'), 'Trip: 1 of 2 paid. Still open: Ben 15 CRC.\nhttps://l');
+  assert.equal(openShares(uneven, out), 'Still open: Ben 15 CRC');
+  assert.equal(openShares(bill, []), '');
+  assert.equal(openShares({ ...bill, people: 2 }, [{ from: B, line: null, full: true, amount: bill.share }]), 'Everyone has paid. This bill is settled.');
 });
 test('equal bill: a partial payer owes only the rest, a full payer owes nothing', () => {
   const list = [{ from: B, line: null, amount: 20n * E18 }, { from: C, line: null, amount: 31n * E18 }];

@@ -1,7 +1,7 @@
 import * as sdk from '@aboutcircles/miniapp-sdk';
 import QRCode from 'qrcode';
 import { getAddress, isAddress } from 'viem';
-import { splitShare, parseLines, formatCrc, newBillId, encodeBill, decodeBill, shareLink, streamedAmount, trustTx, trustSet, remaining, summary, reminder, isDemoAddress, TRUST_DAYS } from './core.js';
+import { splitShare, parseLines, formatCrc, newBillId, encodeBill, decodeBill, shareLink, streamedAmount, trustTx, trustSet, remaining, summary, reminder, openShares, pathRequest, isDemoAddress, TRUST_DAYS } from './core.js';
 import * as chain from './chain.js';
 import { demoWallet, guideStep, friends, ORGANIZER, SAMPLE } from './demo.js';
 
@@ -19,6 +19,7 @@ let busy = false;
 let paid = null; // last payments read from the chain; null = not read yet
 let failed = false; // the last read of the chain did not work
 let reads = 0;
+let noPath = null; // the bill and payer for which no trust path was found
 let waiting = []; // payments sent from this device that have no receipt yet
 
 /** Lists in localStorage. It may be blocked inside an iframe; values then live for this visit only, as in the demo. */
@@ -140,6 +141,9 @@ function refreshButtons() {
   $('create-form').classList.toggle('hidden', outside);
   $('how').classList.toggle('hidden', !outside);
   $('home').disabled = busy;
+  const stuck = Boolean(noPath && noPath.bill === bill && noPath.from === me && due() !== 0n);
+  $('ask').classList.toggle('hidden', !stuck);
+  if (!stuck) $('ask-text').classList.add('hidden');
   $('line').disabled = busy;
   const unsure = me && bill && myWaiting();
   const left = due();
@@ -192,6 +196,8 @@ async function refresh({ quiet = false } = {}) {
     const shown = bill;
     const s = summary(bill, list);
     $('progress').textContent = `${s.paid} of ${s.total} shares paid${truncated ? ' (only recent history checked)' : ''}`;
+    $('open-shares').textContent = openShares(shown, list);
+    $('open-shares').classList.toggle('hidden', !$('open-shares').textContent);
     $('payers').replaceChildren(
       ...list.map((p) => {
         const label = (who) => `${p.line === null ? '' : `${shown.lines[p.line].name} · `}${who} · ${formatCrc(p.amount)} CRC ${p.full ? '✓' : '(partial)'}`;
@@ -267,6 +273,7 @@ $('pay').addEventListener('click', async () => {
   const b = bill, from = me, line = chosenLine(), shown = due(), last = myWaiting();
   const check = () => { if (bill !== b || me !== from) throw new Error('The bill or the account changed, so nothing was sent.'); };
   busy = true;
+  noPath = null;
   refreshButtons();
   try {
     // Read again right before paying, so nobody pays a share that was settled a moment ago.
@@ -298,8 +305,13 @@ $('pay').addEventListener('click', async () => {
       await confirm(b, p);
     }
   } catch (e) {
-    const text = /transfer path/i.test(e.message)
-      ? `No trust path to the organizer yet, or not enough CRC, so nothing was sent. Ask the organizer to open this bill and allow your address ${from}.`
+    const blocked = /transfer path/i.test(e.message);
+    if (blocked) {
+      noPath = { bill: b, from };
+      refreshButtons(); // show the message button together with the error
+    }
+    const text = blocked
+      ? `No trust path to the organizer yet, or not enough CRC, so nothing was sent. Ask the organizer to open this bill and allow your address ${from}. The button above copies a message for them.`
       : (e.shortMessage || e.message || String(e)).replace(/([^.!?…])$/, '$1.');
     status(text, 'error');
   } finally {
@@ -320,19 +332,23 @@ $('mode').addEventListener('change', () => {
   preview();
 });
 $('home').addEventListener('click', goHome);
-$('remind').addEventListener('click', async () => {
-  if (!paid) return status('Still reading the chain. Try again in a moment.');
-  const text = reminder(bill, paid, $('link').value);
+/** Copies a text, or shows it selected in `box` when the host blocks the clipboard. */
+async function copyText(text, box, done) {
   try {
     await navigator.clipboard.writeText(text);
-    status('Reminder copied. Paste it into the group chat.', 'success');
+    status(done, 'success');
   } catch {
-    $('remind-text').value = text;
-    $('remind-text').classList.remove('hidden');
-    $('remind-text').select();
-    status('Copying is blocked here. The text is selected below, copy it by hand.');
+    box.value = text;
+    box.classList.remove('hidden');
+    box.select();
+    status('Copying is blocked here. The text is selected on this page, copy it by hand.');
   }
+}
+$('remind').addEventListener('click', () => {
+  if (!paid) return status('Still reading the chain. Try again in a moment.');
+  return copyText(reminder(bill, paid, $('link').value), $('remind-text'), 'Reminder copied. Paste it into the group chat.');
 });
+$('ask').addEventListener('click', () => copyText(pathRequest(bill, noPath.from, $('link').value), $('ask-text'), 'Message copied. Send it to the organizer.'));
 $('signup').addEventListener('click', async () => {
   try {
     await io.requestCreateAccount();
@@ -466,6 +482,7 @@ function load(b) {
   status('');
   $('line').replaceChildren();
   $('payers').replaceChildren();
+  $('open-shares').classList.add('hidden');
   noteOwn();
   showBill();
 }

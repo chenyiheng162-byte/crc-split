@@ -20,7 +20,7 @@ const copied = [];
 for (const [k, value] of Object.entries({ window, document: window.document, location: window.location, localStorage: window.localStorage, Option, navigator: { clipboard: { writeText: async (t) => copied.push(t) } } }))
   Object.defineProperty(globalThis, k, { value, configurable: true });
 
-let setWallet, openLink, chainRows = [], chainDown = false, onRead = null, slow = false, noHash = false, unclear = [], known = true, inHost = true, names = {};
+let setWallet, openLink, chainRows = [], chainDown = false, onRead = null, slow = false, pathless = false, noHash = false, unclear = [], known = true, inHost = true, names = {};
 let trustedUntil = 0n, trustLogs = [];
 const sent = [];
 const amounts = new Map(); // tx hash -> amount moved
@@ -37,7 +37,7 @@ mock.module('../src/chain.js', { namedExports: {
     const mined = slow ? [] : own.filter((s) => amounts.get(s.tx)).map((s) => ({ ...s, amount: amounts.get(s.tx) }));
     return { list: core.addPayments(b, [], [...chainRows, ...mined]), truncated: false, unclear, waiting: slow ? own.filter((s) => !late(s)) : [], lost: slow ? own.filter(late) : [] };
   },
-  buildPayment: async (from, b, amount, line) => [{ from, amount, line }],
+  buildPayment: async (from, b, amount, line) => { if (pathless) throw new Error('No valid transfer path found'); return [{ from, amount, line }]; },
   waitReceipt: async (tx) => { if (slow) throw new Error('Timed out'); return { transactionHash: tx, status: 'success', logs: trustLogs }; },
   trustExpiry: async () => trustedUntil } });
 mock.module('../src/core.js', { namedExports: { ...core, streamedAmount: (receipt) => amounts.get(receipt.transactionHash) } });
@@ -66,6 +66,7 @@ test('organizer makes both kinds of bill and finds them again', async () => {
   uneven = dataOf($('link').value);
   assert.deepEqual(decodeBill(uneven).lines.map((x) => x.name), ['Ana', 'Ben']);
   assert.equal($('progress').textContent, '0 of 2 shares paid');
+  assert.equal($('open-shares').textContent, 'Still open: Ana 12.5 CRC, Ben 30 CRC');
   setWallet(ORG);
   assert.equal($('recent-list').textContent, 'TripPizza');
   $('remind').click(); await settle();
@@ -274,4 +275,28 @@ test('demo bills and broken links are refused, and a plain browser tab gets a wa
   assert.ok($('create-form').classList.contains('hidden'));
   assert.equal($('enter').href, 'https://circles.gnosis.io/playground?url=https%3A%2F%2Fapp.example%2F');
   inHost = true;
+});
+test('a payer without a trust path can copy a message with the full address, and only for that bill and account', async () => {
+  chainRows = []; inHost = true; pathless = true;
+  setWallet(BEN); openLink(atob(equal)); await settle();
+  assert.ok($('ask').classList.contains('hidden'));
+  const before = sent.length;
+  $('pay').click(); await settle();
+  assert.equal(sent.length, before);
+  assert.match($('status').textContent, /No trust path/);
+  assert.equal($('ask').classList.contains('hidden'), false);
+  $('ask').click(); await settle();
+  assert.ok(copied.at(-1).includes(`\n${BEN}\nhttps://circles.gnosis.io/playground?url=`));
+  assert.match(copied.at(-1), /"Pizza".*If you know me/);
+  const works = navigator.clipboard.writeText;
+  navigator.clipboard.writeText = async () => { throw new Error('blocked'); };
+  $('ask').click(); await settle();
+  navigator.clipboard.writeText = works;
+  assert.equal($('ask-text').classList.contains('hidden'), false);
+  assert.ok($('ask-text').value.includes(BEN));
+  setWallet(ORG);
+  assert.ok($('ask').classList.contains('hidden') && $('ask-text').classList.contains('hidden'));
+  setWallet(BEN); openLink(atob(uneven)); await settle();
+  assert.ok($('ask').classList.contains('hidden'));
+  pathless = false;
 });

@@ -19,7 +19,7 @@ label { display:block; margin:12px 0; font-size:.95rem; }
 input,select,textarea { display:block; width:100%; min-height:44px; margin-top:4px; padding:10px; border:1px solid var(--line); border-radius:10px; font:inherit; font-size:16px; background:#fff; color:var(--ink); }
 button,.button { display:block; width:100%; min-height:44px; margin-top:8px; padding:10px 14px; border:0; border-radius:999px; background:var(--accent); color:#fff; font:inherit; font-weight:600; text-align:center; text-decoration:none; cursor:pointer; }
 button:disabled { background:#e4dfdb; color:var(--muted); cursor:default; }
-button.secondary { background:#eee6e0; color:var(--ink); }
+.button.secondary,button.secondary { background:#eee6e0; color:var(--ink); }
 button.link { width:auto; margin:0; padding:4px 0; background:none; color:var(--accent); text-align:left; text-decoration:underline; }
 :focus-visible { outline:3px solid #7a86ff; outline-offset:2px; }
 a { color:var(--accent); }
