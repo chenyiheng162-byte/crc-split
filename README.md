@@ -2,7 +2,7 @@
 
 Split a bill in CRC, in equal shares or a different amount per person. The organizer shares one link (or QR), and each friend pays their part inside Circles. The page lists who has paid, read from Gnosis Chain.
 
-![Bill view](screenshots/bill.png)
+![Bill view](screenshots/bill.png) ![Different amounts](screenshots/uneven.png)
 
 ## New in 0.2
 - **Different amounts:** type one `Name amount` per line (up to 12). The payer picks a name and pays that line. Anyone can cover a line for someone else.
