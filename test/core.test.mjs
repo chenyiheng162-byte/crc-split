@@ -61,6 +61,12 @@ test('payments: full, partial, split payments, duplicates, forged notes', async 
   const out = await collectPayments(bill, rows, async (h) => receipts[h]);
   assert.deepEqual(out.map((p) => [p.from, p.amount, p.full]), [[B, 30n * E18, true], [C, E18, false]]);
 });
+test('one transaction with notes for two bills is not counted for either', async () => {
+  const other = reference('fedcba9876543210');
+  const rows = [row(B, '0xa', other), row(B, '0xa'), row(B, '0xb'), row(B, '0xb')];
+  const out = await collectPayments(bill, rows, async () => receipt(B, A, [30n * E18]));
+  assert.deepEqual(out.map((p) => [p.amount, p.txs]), [[30n * E18, ['0xb']]]);
+});
 test('trust call targets the Hub with a 30 day expiry and rejects bad addresses', () => {
   const tx = trustTx(A, B, 1000);
   assert.equal(tx.to, HUB);

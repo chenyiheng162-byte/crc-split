@@ -42,6 +42,12 @@ async function findReceipt(hash) {
   }
 }
 
+const receipts = new Map(); // mined receipts, so a refresh does not download the same ones again
+async function minedReceipt(hash) {
+  if (!receipts.has(hash)) receipts.set(hash, await client.getTransactionReceipt({ hash }));
+  return receipts.get(hash);
+}
+
 /** `sent` = payments this device made for the bill; they count from the chain before the indexer lists them. */
 export async function payments(bill, sent = [], maxPages = 5) {
   const rows = [];
@@ -54,7 +60,7 @@ export async function payments(bill, sent = [], maxPages = 5) {
     if (!page.hasMore) break;
     cursor = page.nextCursor;
   }
-  const list = await collectPayments(bill, rows, (hash) => client.getTransactionReceipt({ hash }));
+  const list = await collectPayments(bill, rows, minedReceipt);
   const own = await ownPayments(bill, list, sent, findReceipt);
   return { list: addPayments(bill, list, own.found), truncated, waiting: own.waiting };
 }

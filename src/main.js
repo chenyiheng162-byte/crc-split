@@ -230,7 +230,8 @@ $('pay').addEventListener('click', async () => {
       check();
       status(`Confirm in your wallet: ${formatCrc(amount)} CRC to ${short(b.to)}${b.lines ? ` for ${b.lines[line].name}` : ''}.`);
       const hashes = await sendTransactions(txs);
-      const p = { from, line, tx: hashes.at(-1), at: Date.now() };
+      const p = { from, line, tx: hashes?.at(-1), at: Date.now() };
+      if (!p.tx) throw new Error('The wallet gave no transaction hash, so this page cannot confirm the payment. It may still arrive');
       saveSent(b, [...sentFor(b), p]);
       await confirm(b, p);
     }
@@ -238,7 +239,7 @@ $('pay').addEventListener('click', async () => {
   } catch (e) {
     const text = e.shortMessage || e.message || String(e);
     const hint = /path/i.test(text) ? ` No trust path yet: ask the organizer to open this bill and allow your address ${from}.` : '';
-    status(`${text} — check the list below before paying again.${hint}`, 'error');
+    status(`${text} — check the list above before paying again.${hint}`, 'error');
     await refresh();
   } finally {
     busy = false;
@@ -247,6 +248,8 @@ $('pay').addEventListener('click', async () => {
 });
 
 $('refresh').addEventListener('click', refresh);
+// The organizer keeps the bill open at the table, so new payments show up without pressing Refresh.
+setInterval(() => { if (bill && me === bill.to && !busy && !demo && !document.hidden) refresh(); }, 30_000);
 $('line').addEventListener('change', refreshButtons);
 $('mode').addEventListener('change', () => {
   const lines = $('mode').value === 'lines';

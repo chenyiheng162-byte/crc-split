@@ -144,12 +144,22 @@ export function streamedAmount(receipt, from, to) {
 export async function collectPayments(bill, rows, getReceipt) {
   const seen = new Set();
   const found = [];
+  // The Hub event has no note in it. If one transaction carries several split notes from the same payer,
+  // the amount cannot be told apart, and counting it for each would mark two shares paid with one payment.
+  const notes = new Map();
+  const splitNote = (r) => { const t = annotationText(r.data); return /^split:[0-9a-f]{16}(:\d+)?$/.test(t ?? '') ? t : null; };
   for (const r of rows) {
-    const line = noteLine(bill, annotationText(r.data));
+    const note = splitNote(r);
+    if (!note) continue;
+    const key = `${r.transactionHash}:${r.from.toLowerCase()}`;
+    notes.set(key, (notes.get(key) ?? new Set()).add(note));
+  }
+  for (const r of rows) {
+    const line = noteLine(bill, splitNote(r));
     if (line === undefined) continue;
     if (r.to.toLowerCase() !== bill.to.toLowerCase() || r.from.toLowerCase() === bill.to.toLowerCase()) continue;
     const key = `${r.transactionHash}:${r.from.toLowerCase()}`;
-    if (seen.has(key)) continue;
+    if (seen.has(key) || notes.get(key).size > 1) continue;
     seen.add(key);
     const amount = streamedAmount(await getReceipt(r.transactionHash), r.from, bill.to);
     if (amount > 0n) found.push({ from: getAddress(r.from), line, amount, tx: r.transactionHash });

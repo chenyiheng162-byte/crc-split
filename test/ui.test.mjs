@@ -19,12 +19,12 @@ const copied = [];
 for (const [k, value] of Object.entries({ window, document: window.document, location: window.location, localStorage: window.localStorage, Option, navigator: { clipboard: { writeText: async (t) => copied.push(t) } } }))
   Object.defineProperty(globalThis, k, { value, configurable: true });
 
-let setWallet, openLink, chainRows = [], chainDown = false, onRead = null, slow = false;
+let setWallet, openLink, chainRows = [], chainDown = false, onRead = null, slow = false, noHash = false;
 const sent = [];
 const amounts = new Map(); // tx hash -> amount moved
 mock.module('@aboutcircles/miniapp-sdk', { namedExports: {
   onWalletChange: (f) => { setWallet = f; }, onAppData: (f) => { openLink = f; }, isMiniappMode: () => true,
-  requestCreateAccount: async () => {}, sendTransactions: async (txs) => { sent.push(txs[0]); const tx = `0x${sent.length.toString(16).padStart(4, '0')}`; amounts.set(tx, txs[0].amount); return [tx]; } } });
+  requestCreateAccount: async () => {}, sendTransactions: async (txs) => { sent.push(txs[0]); if (noHash) return []; const tx = `0x${sent.length.toString(16).padStart(4, '0')}`; amounts.set(tx, txs[0].amount); return [tx]; } } });
 mock.module('../src/chain.js', { namedExports: {
   profileName: async () => null,
   payments: async (b, own) => {
@@ -38,6 +38,8 @@ mock.module('../src/chain.js', { namedExports: {
 const core = await import('../src/core.js');
 mock.module('../src/core.js', { namedExports: { ...core, streamedAmount: (receipt) => amounts.get(receipt.transactionHash) } });
 console.error = () => {};
+let tick;
+globalThis.setInterval = (f) => { tick = f; };
 await import('../src/main.js');
 
 const $ = (id) => document.getElementById(id);
@@ -66,6 +68,16 @@ test('organizer makes both kinds of bill and finds them again', async () => {
   assert.match(copied.at(-1), /^Trip: 0 of 2 paid\. Still open: Ana 12\.5 CRC, Ben 30 CRC\.\nhttps:/);
   setWallet(BEN);
   assert.ok($('recent').classList.contains('hidden'));
+});
+test('the organizer view picks up a new payment by itself; a payer view is left alone', async () => {
+  setWallet(ORG); openLink(atob(equal)); await settle();
+  assert.equal($('progress').textContent, '0 of 3 shares paid');
+  chainRows = [{ from: BEN, line: null, amount: 10n * E18, tx: '0x0a' }];
+  tick(); await settle();
+  assert.equal($('progress').textContent, '1 of 3 shares paid');
+  setWallet(BEN); chainRows = [];
+  tick(); await settle();
+  assert.equal($('progress').textContent, '1 of 3 shares paid');
 });
 test('payer picks a name, pays that line once, and cannot pay it again before the indexer catches up', async () => {
   setWallet(BEN); openLink(atob(uneven)); await settle();
@@ -127,4 +139,13 @@ test('a payment whose confirmation timed out is checked again, not sent again', 
   $('pay').click(); await settle();
   assert.equal(sent.length, before + 1);
   assert.equal($('pay').textContent, 'Paid ✓');
+});
+test('a wallet that returns no hash is reported, not shown as paid', async () => {
+  noHash = true;
+  openLink(atob(core.encodeBill({ ...decodeBill(equal), id: '00000000000000c1' }))); await settle();
+  $('pay').click(); await settle();
+  noHash = false;
+  assert.match($('status').textContent, /no transaction hash.*check the list above/);
+  assert.equal($('progress').textContent, '0 of 3 shares paid');
+  assert.equal(window.localStorage.getItem('crc-split:sent:00000000000000c1'), null);
 });
