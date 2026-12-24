@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { encodeAbiParameters, encodeEventTopics, parseAbi, decodeFunctionData } from 'viem';
 import { encodeCrcV2TransferData } from '@aboutcircles/sdk-utils';
-import { HUB, splitShare, newBillId, encodeBill, decodeBill, shareLink, annotationText, streamedAmount, collectPayments, reference, trustTx, parseLines, remaining, addPayments, summary, reminder, formatCrc, ownPayments } from '../src/core.js';
+import { HUB, splitShare, newBillId, encodeBill, decodeBill, shareLink, annotationText, streamedAmount, collectPayments, reference, trustTx, parseLines, remaining, addPayments, summary, reminder, formatCrc, isDemoAddress, ownPayments } from '../src/core.js';
 
 const A = '0x000000000000000000000000000000000000dEaD';
 const B = '0x1111111111111111111111111111111111111111';
@@ -36,9 +36,9 @@ test('bill payload round-trips both delivery paths', () => {
 });
 test('tampered or junk payloads are rejected', () => {
   const enc = (o) => Buffer.from(JSON.stringify(o)).toString('base64');
-  const good = { v: 1, to: A, a: '1', n: 2, id: bill.id, t: '' };
+  const good = { v: 1, to: A, a: '10000000000000000', n: 2, id: bill.id, t: '' };
   assert.ok(decodeBill(enc(good)));
-  for (const bad of [{ to: 'nope' }, { a: '-5' }, { a: '0' }, { a: '9'.repeat(31) }, { id: 'zz' }, { n: 1 }, { v: 2 }, { t: 7 }])
+  for (const bad of [{ to: 'nope' }, { a: '-5' }, { a: '0' }, { a: '1' }, { a: '10000000000000001' }, { a: '9'.repeat(31) }, { id: 'zz' }, { n: 1 }, { v: 2 }, { t: 7 }])
     assert.equal(decodeBill(enc({ ...good, ...bad })), null, JSON.stringify(bad));
   assert.equal(decodeBill('%%%'), null);
   assert.equal(decodeBill('x'.repeat(3000)), null);
@@ -59,13 +59,23 @@ test('payments: full, partial, split payments, duplicates, forged notes', async 
   const receipts = { t1: receipt(B, A, [20n * E18]), t2: receipt(B, A, [10n * E18]), t3: receipt(C, A, [1n * E18]), t4: { status: 'success', logs: [] } };
   const rows = [row(B, 't1'), row(B, 't1'), row(B, 't2'), row(C, 't3'), row(C, 't4'), row(C, 't3', 'split:other'), row(A, 't1')];
   const out = await collectPayments(bill, rows, async (h) => receipts[h]);
-  assert.deepEqual(out.map((p) => [p.from, p.amount, p.full]), [[B, 30n * E18, true], [C, E18, false]]);
+  // t3 carries a second note for another bill, so its single stream is not counted for either.
+  assert.deepEqual(out.map((p) => [p.from, p.amount, p.full]), [[B, 30n * E18, true]]);
 });
-test('one transaction with notes for two bills is not counted for either', async () => {
-  const other = reference('fedcba9876543210');
-  const rows = [row(B, '0xa', other), row(B, '0xa'), row(B, '0xb'), row(B, '0xb')];
-  const out = await collectPayments(bill, rows, async () => receipt(B, A, [30n * E18]));
-  assert.deepEqual(out.map((p) => [p.amount, p.txs]), [[30n * E18, ['0xb']]]);
+test('one transaction with several notes or streams never settles two bills', async () => {
+  const other = { ...bill, id: 'ffffffffffffffff' };
+  const two = receipt(B, A, [30n * E18]);
+  two.logs.push(...receipt(B, A, [1n]).logs);
+  const rows = [row(B, 't1'), row(B, 't1', reference(other.id)), row(C, 't2')];
+  const receipts = { t1: two, t2: { ...two, logs: two.logs.map((l, i) => ({ ...receipt(C, A, [i ? 1n : 30n * E18]).logs[0] })) } };
+  for (const b of [bill, other]) {
+    const unclear = [];
+    assert.deepEqual(await collectPayments(b, rows, async (h) => receipts[h], unclear), []);
+    assert.equal(unclear.length, b === bill ? 2 : 1);
+  }
+  // An empty note next to the real one is not a second bill.
+  const ok = await collectPayments(bill, [row(B, 't3'), { ...row(B, 't3'), data: '0x' }], async () => receipt(B, A, [30n * E18]));
+  assert.equal(ok[0].full, true);
 });
 test('trust call targets the Hub with a 30 day expiry and rejects bad addresses', () => {
   const tx = trustTx(A, B, 1000);
@@ -87,8 +97,12 @@ test('uneven bill round-trips and tampered lines are rejected', () => {
   assert.deepEqual(decodeBill(encodeBill(uneven)), uneven);
   assert.deepEqual(decodeBill(atob(encodeBill(uneven)), true), uneven);
   const enc = (l) => Buffer.from(JSON.stringify({ v: 2, to: A, l, id: bill.id, t: '' })).toString('base64');
-  assert.ok(decodeBill(enc([['Ana', '1']])));
-  for (const l of [[], 'x', [['Ana', 1]], [['Ana', '0']], [['', '1']], [['Ana', '-1']], [[5, '1']], [null], Array(13).fill(['a', '1'])]) assert.equal(decodeBill(enc(l)), null, JSON.stringify(l));
+  assert.ok(decodeBill(enc([['Ana', '10000000000000000']])));
+  assert.equal(decodeBill(enc([['Ana', '1']])), null);
+  // Version 0.2 kept double spaces inside a name. Such a link opens, with the name tidied.
+  assert.equal(decodeBill(enc([['Ana  B', String(E18)]])).lines[0].name, 'Ana B');
+  assert.equal(decodeBill(enc([['\u200b', String(E18)]])), null);
+  for (const l of [[], 'x', [['Ana', 1]], [['Ana', '0']], [['', '1']], [['Ana', '-1']], [[5, '1']], [null], Array.from({ length: 13 }, (_, i) => [`p${i}`, String(E18)]), [['Ana', String(E18)], ['ana', String(E18)]], [['Ana', String(E18)], ['Ana\u200d', String(E18)]]]) assert.equal(decodeBill(enc(l)), null, JSON.stringify(l));
 });
 test('uneven payments are matched per line, whoever pays', async () => {
   const receipts = { t1: receipt(B, A, [12n * E18]), t2: receipt(C, A, [10n * E18]), t3: receipt(B, A, [5n * E18]), t4: receipt(C, A, [E18]) };
@@ -120,21 +134,55 @@ test('an odd partial payment leaves a remainder the SDK can settle exactly', () 
   assert.equal(remaining(b, pay(10n * 10n ** 18n - 5n), from), 0n);
   assert.equal(formatCrc(3333333333333333333n), '3.333333');
 });
+
+test('a link made by the first published version still opens with the same amounts', () => {
+  // Produced with src/core.js of commit b7f5d5e (version 0.1): 100 CRC, 3 people.
+  const link = 'https://circles.gnosis.io/playground?url=https%3A%2F%2Fchenyiheng162-byte.github.io%2Fcrc-split%2F%3Fdata%3DeyJ2IjoxLCJ0byI6IjB4MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwZEVhRCIsImEiOiIzMzM0MDAwMDAwMDAwMDAwMDAwMCIsIm4iOjMsImlkIjoiMDEyMzQ1Njc4OWFiY2RlZiIsInQiOiLmmZrppa0gcGl6emEifQ%253D%253D';
+  const data = new URL(new URL(link).searchParams.get('url')).searchParams.get('data');
+  const old = { to: A, share: 3334n * 10n ** 16n, people: 3, id: bill.id, title: '晚饭 pizza' };
+  assert.deepEqual(decodeBill(data), old);
+  assert.deepEqual(decodeBill(atob(data), true), old);
+  assert.equal(shareLink('https://chenyiheng162-byte.github.io/crc-split/', old), link);
+  assert.equal(reference(old.id), 'split:0123456789abcdef');
+});
+test('people with the same name are refused, also with hidden characters', () => {
+  assert.throws(() => parseLines('Ana 1\nAna 2'), /listed twice.*Ana B/);
+  assert.throws(() => parseLines('Ana 1\nA\u200bna 2'), /listed twice/);
+  assert.throws(() => parseLines('Ana 1\nＡna 2'), /listed twice/);
+  assert.equal(parseLines('Ana 1\nAna B 2').length, 2);
+  assert.equal(parseLines('\u202eAna 1')[0].name, 'Ana');
+});
+test('total accepts a decimal comma, but not a thousands comma', () => {
+  assert.equal(splitShare('12,50', 2), 625n * 10n ** 16n);
+  assert.throws(() => splitShare('1,500', 2));
+});
+test('more payers than expected do not show as "3 of 1 paid"', () => {
+  const list = [B, C, A].map((from) => ({ from, line: null, full: true, amount: bill.share }));
+  assert.equal(summary({ ...bill, people: 2 }, list).paid, 1);
+});
+test('demo accounts are recognised, real ones are not', () => {
+  assert.equal(isDemoAddress('0xDe30000000000000000000000000000000000001'), true);
+  assert.equal(isDemoAddress(A), false);
+});
 test('a payment this device sent counts before the indexer lists it, once, and only from the Hub event', async () => {
   const receipts = { '0xAA': receipt(B, A, [12n * E18]), '0xbb': { status: 'reverted', logs: [] } };
   const find = async (h) => receipts[h] ?? null;
+  let seenByNode = false;
+  const known = async () => seenByNode;
   const mine = { from: B, line: 0, tx: '0xAA', at: 0 };
-  const own = await ownPayments(uneven, [], [mine, mine, { from: C, line: 1, tx: '0xbb', at: 0 }], find, 1000);
-  assert.deepEqual(own, { found: [{ from: B, line: 0, amount: 12n * E18, tx: '0xAA' }], waiting: [] });
+  const own = await ownPayments(uneven, [], [mine, mine, { from: C, line: 1, tx: '0xbb', at: 0 }], find, known, 1000);
+  assert.deepEqual(own, { found: [{ from: B, line: 0, amount: 12n * E18, tx: '0xAA' }], waiting: [], lost: [] });
   const list = addPayments(uneven, [], own.found);
   assert.equal(remaining(uneven, list, B, 0), 0n);
   // Listed by the indexer now (hash in another case): not counted twice. Another payer in the same transaction does not hide ours.
   const indexed = (from) => addPayments(uneven, [], [{ from, line: 0, amount: 12n * E18, tx: '0xaa' }]);
-  assert.equal((await ownPayments(uneven, indexed(B), [mine], find, 1000)).found.length, 0);
-  assert.equal((await ownPayments(uneven, indexed(C), [mine], find, 1000)).found.length, 1);
-  // No receipt: waiting for an hour, then the button is released. An outage is an error, never "not paid".
+  assert.equal((await ownPayments(uneven, indexed(B), [mine], find, known, 1000)).found.length, 0);
+  assert.equal((await ownPayments(uneven, indexed(C), [mine], find, known, 1000)).found.length, 1);
+  // No receipt: waiting. Given up only after an hour, and only when the node has never seen the payment.
+  // An outage is an error, never "not paid".
   const lost = { from: B, line: 0, tx: '0xcc', at: 0 };
-  assert.deepEqual((await ownPayments(uneven, [], [lost], find, 1000)).waiting, [lost]);
-  assert.deepEqual((await ownPayments(uneven, [], [lost], find, 3600_000)).waiting, []);
-  await assert.rejects(ownPayments(uneven, [], [lost], async () => { throw new Error('down'); }, 1000));
+  assert.deepEqual((await ownPayments(uneven, [], [lost], find, known, 1000)).waiting, [lost]);
+  assert.deepEqual(await ownPayments(uneven, [], [lost], find, known, 3600_000), { found: [], waiting: [], lost: [lost] });
+  for (seenByNode of [true, null]) assert.deepEqual((await ownPayments(uneven, [], [lost], find, known, 3600_000)).waiting, [lost]);
+  await assert.rejects(ownPayments(uneven, [], [lost], async () => { throw new Error('down'); }, known, 1000));
 });

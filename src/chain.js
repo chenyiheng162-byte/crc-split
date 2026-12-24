@@ -9,10 +9,15 @@ import { HUB, addPayments, collectPayments, ownPayments, reference } from './cor
 const rpc = new CirclesRpc(circlesConfig[100].circlesRpcUrl);
 const client = createPublicClient({ chain: gnosis, transport: http('https://rpc.aboutcircles.com/') });
 
+const names = new Map();
 export async function profileName(address) {
   try {
-    const p = await rpc.profile.getProfileByAddress(getAddress(address));
-    return p?.name || null;
+    if (!names.has(address)) {
+      const p = await rpc.profile.getProfileByAddress(getAddress(address));
+      if (!p?.name) return null;
+      names.set(address, p.name);
+    }
+    return names.get(address);
   } catch {
     return null;
   }
@@ -39,39 +44,60 @@ export async function trustExpiry(truster, trustee) {
   return expiry;
 }
 
+const receipts = new Map(); // receipts of mined transactions do not change
+
 export async function waitReceipt(hash) {
-  return client.waitForTransactionReceipt({ hash, timeout: 90_000 });
+  const receipt = await client.waitForTransactionReceipt({ hash, timeout: 90_000 });
+  receipts.set(receipt.transactionHash, receipt);
+  return receipt;
+}
+
+/** false = the node has never seen this transaction, null = could not ask. */
+export async function txKnown(hash) {
+  try {
+    await client.getTransaction({ hash });
+    return true;
+  } catch (e) {
+    return e?.name === 'TransactionNotFoundError' ? false : null;
+  }
+}
+
+async function getReceipt(hash) {
+  if (!receipts.has(hash)) receipts.set(hash, await client.getTransactionReceipt({ hash }));
+  return receipts.get(hash);
 }
 
 /** Receipt, or null when the transaction is not mined. Other failures throw, so an outage is never read as "not paid". */
 async function findReceipt(hash) {
   try {
-    return await client.getTransactionReceipt({ hash });
+    return await getReceipt(hash);
   } catch (e) {
     if (e instanceof TransactionReceiptNotFoundError) return null;
     throw e;
   }
 }
 
-const receipts = new Map(); // mined receipts, so a refresh does not download the same ones again
-async function minedReceipt(hash) {
-  if (!receipts.has(hash)) receipts.set(hash, await client.getTransactionReceipt({ hash }));
-  return receipts.get(hash);
-}
-
-/** `sent` = payments this device made for the bill; they count from the chain before the indexer lists them. */
-export async function payments(bill, sent = [], maxPages = 5) {
-  const rows = [];
-  let cursor = null;
-  let truncated = false;
-  for (let i = 0; i < maxPages; i++) {
-    const page = await rpc.transaction.getTransferData(bill.to, 'received', null, null, null, 100, cursor);
-    rows.push(...page.results);
-    truncated = page.hasMore;
-    if (!page.hasMore) break;
-    cursor = page.nextCursor;
-  }
-  const list = await collectPayments(bill, rows, minedReceipt);
-  const own = await ownPayments(bill, list, sent, findReceipt);
-  return { list: addPayments(bill, list, own.found), truncated, waiting: own.waiting };
+/**
+ * Payments for a bill, from the organizer's recent annotated transfers. When there are more than fit in
+ * `maxPages`, the history of `payer` is read as well, so their own older payment is never missed.
+ * `sent` = payments this device made for the bill; they count from the chain before the indexer lists them.
+ */
+export async function payments(bill, payer = null, sent = [], maxPages = 5) {
+  const read = async (from) => {
+    const rows = [];
+    let cursor = null;
+    for (let i = 0; i < maxPages; i++) {
+      const page = await rpc.transaction.getTransferData(bill.to, 'received', from, null, null, 100, cursor);
+      rows.push(...page.results);
+      if (!page.hasMore) return { rows, truncated: false };
+      cursor = page.nextCursor;
+    }
+    return { rows, truncated: true };
+  };
+  const { rows, truncated } = await read(null);
+  if (truncated && payer) rows.push(...(await read(payer)).rows);
+  const unclear = [];
+  const list = await collectPayments(bill, rows, getReceipt, unclear);
+  const own = await ownPayments(bill, list, sent, findReceipt, txKnown);
+  return { list: addPayments(bill, list, own.found), truncated, unclear, waiting: own.waiting, lost: own.lost };
 }

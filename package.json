@@ -1,6 +1,6 @@
 {
   "name": "crc-split",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -9,7 +9,9 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "node --experimental-test-module-mocks --test test/*.test.mjs",
+    "test:pages": "vite build && node test/pages.mjs",
     "test:host": "vite build && node test/host.mjs",
+    "video": "vite build && node test/video.mjs",
     "test:live": "node test/live.mjs"
   },
   "dependencies": {

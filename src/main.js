@@ -1,29 +1,31 @@
-import { onWalletChange, sendTransactions, isMiniappMode, onAppData, requestCreateAccount } from '@aboutcircles/miniapp-sdk';
+import * as sdk from '@aboutcircles/miniapp-sdk';
 import QRCode from 'qrcode';
 import { getAddress, isAddress } from 'viem';
-import { splitShare, parseLines, formatCrc, newBillId, encodeBill, decodeBill, shareLink, streamedAmount, trustTx, trustSet, remaining, addPayments, summary, reminder, TRUST_DAYS } from './core.js';
-import { buildPayment, payments, profileName, trustExpiry, waitReceipt } from './chain.js';
+import { splitShare, parseLines, formatCrc, newBillId, encodeBill, decodeBill, shareLink, streamedAmount, trustTx, trustSet, remaining, summary, reminder, isDemoAddress, TRUST_DAYS } from './core.js';
+import * as chain from './chain.js';
+import { demoWallet, guideStep, friends, ORGANIZER, SAMPLE } from './demo.js';
 
 const $ = (id) => document.getElementById(id);
 const short = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
+const query = new URLSearchParams(location.search);
+const appUrl = location.origin + location.pathname;
+const DEMO = query.has('demo');
+// In the demo the real wallet and the real chain are never reachable from this object.
+const io = DEMO ? demoWallet(askPretendWallet) : { ...sdk, ...chain, movedAmount: streamedAmount };
+
 let me = null;
 let bill = null;
 let busy = false;
 let paid = null; // last payments read from the chain; null = not read yet
-let waiting = []; // payments sent from this device that have no receipt yet
+let failed = false; // the last read of the chain did not work
 let reads = 0;
-const demo = new URLSearchParams(location.search).has('demo');
+let waiting = []; // payments sent from this device that have no receipt yet
 
-function status(text, kind = 'info') {
-  $('status').textContent = text;
-  $('status').className = text ? `status ${kind}` : 'status hidden';
-}
-
-/** Lists in localStorage. It may be blocked inside an iframe; values then live for this visit only. */
+/** Lists in localStorage. It may be blocked inside an iframe; values then live for this visit only, as in the demo. */
 const memory = new Map();
 const store = {
   get(key) {
-    if (memory.has(key)) return memory.get(key);
+    if (DEMO || memory.has(key)) return memory.get(key) ?? [];
     try {
       const v = JSON.parse(localStorage.getItem(`crc-split:${key}`));
       return Array.isArray(v) ? v : [];
@@ -32,6 +34,7 @@ const store = {
     }
   },
   set(key, value) {
+    if (DEMO) return memory.set(key, value);
     try {
       localStorage.setItem(`crc-split:${key}`, JSON.stringify(value));
       memory.delete(key);
@@ -41,13 +44,20 @@ const store = {
   },
 };
 
-// Bills live only in their link, so remember the ones made here.
-const recentBills = () => store.get('bills').map((x) => decodeBill(x)).filter(Boolean);
-const remember = (b) => store.set('bills', [b, ...recentBills().filter((x) => x.id !== b.id)].slice(0, 10).map(encodeBill));
-
 // Payments sent from this device, kept so that a reload cannot lead to paying twice.
 const sentFor = (b) => store.get(`sent:${b.id}`).filter((s) => isAddress(s?.from ?? '') && /^0x[0-9a-f]+$/i.test(s.tx) && (b.lines ? Boolean(b.lines[s.line]) : s.line === null));
 const saveSent = (b, list) => store.set(`sent:${b.id}`, list);
+const myWaiting = () => waiting.find((s) => s.from === me);
+const LOST = 'The network does not know a payment you sent from here over an hour ago. Check your wallet history. If nothing left your account, you can pay again.';
+
+function status(text, kind = 'info') {
+  $('status').textContent = text;
+  $('status').className = text ? `status ${kind}` : 'status hidden';
+}
+
+// Bills live only in their link, so remember the ones made here.
+const recentBills = () => store.get('bills').map((x) => decodeBill(x)).filter(Boolean);
+const remember = (b) => store.set('bills', [b, ...recentBills().filter((x) => x.id !== b.id)].slice(0, 10).map(encodeBill));
 function showRecent() {
   const mine = me ? recentBills().filter((b) => b.to === me) : [];
   $('recent').classList.toggle('hidden', !mine.length);
@@ -86,97 +96,148 @@ function fillLines() {
 }
 
 async function showBill() {
+  const b = bill;
   $('create').classList.add('hidden');
   $('bill').classList.remove('hidden');
-  $('bill-title').textContent = bill.title || 'Shared bill';
-  $('bill-share').textContent = bill.lines
-    ? `${formatCrc(bill.lines.reduce((s, x) => s + x.amount, 0n))} CRC · ${bill.lines.length} to pay`
-    : `${formatCrc(bill.share)} CRC each · ${bill.people - 1} to pay`;
-  if (bill.lines) fillLines();
-  $('bill-to').textContent = bill.to;
-  const shown = bill;
-  const name = demo ? 'Olga (invented)' : await profileName(bill.to);
-  if (bill !== shown) return; // another bill was opened meanwhile
-  if (name) $('bill-to').textContent = `${name} (${bill.to})`;
-  const link = shareLink(location.origin + location.pathname, bill);
+  $('bill-title').textContent = b.title || 'Shared bill';
+  $('bill-share').textContent = b.lines
+    ? `${formatCrc(b.lines.reduce((s, x) => s + x.amount, 0n))} CRC · ${b.lines.length} to pay`
+    : `${formatCrc(b.share)} CRC each · ${b.people - 1} to pay`;
+  if (b.lines) fillLines();
+  $('bill-name').classList.add('hidden');
+  $('bill-to').textContent = b.to;
+  const link = DEMO ? `${appUrl}?demo=1&data=${encodeURIComponent(encodeBill(b))}` : shareLink(appUrl, b);
   $('link').value = link;
-  try {
-    $('qr').src = await QRCode.toDataURL(link, { width: 240, margin: 1 });
-  } catch {
-    $('qr').classList.add('hidden'); // link too long for a QR code
-  }
+  $('open').href = link;
+  $('remind-text').classList.add('hidden');
   refreshButtons();
   refresh();
+  const name = await io.profileName(b.to);
+  if (bill !== b) return;
+  $('bill-name').textContent = name || '';
+  $('bill-name').classList.toggle('hidden', !name);
+  try {
+    const qr = await QRCode.toDataURL(link, { width: 240, margin: 1 });
+    if (bill !== b) return;
+    $('qr').src = qr;
+    $('qr').classList.remove('hidden');
+  } catch {
+    if (bill === b) $('qr').classList.add('hidden'); // link too long for a QR code
+  }
 }
 
 function refreshButtons() {
-  const own = me && bill && me === bill.to;
-  $('pay').classList.toggle('hidden', !bill || own);
-  $('who').classList.toggle('hidden', !bill?.lines || own);
-  const left = due();
-  const unconfirmed = !own && waiting.some((s) => s.from === me);
-  $('pay').disabled = !me || busy || !(left || unconfirmed);
+  const own = Boolean(me && bill && me === bill.to);
+  const outside = !me && !io.isMiniappMode(); // a plain browser tab has no wallet: offer the way in
+  $('pay').classList.toggle('hidden', !bill || own || outside);
+  $('open').classList.toggle('hidden', !bill || !outside);
+  $('who').classList.toggle('hidden', !bill?.lines || own || !me);
+  $('share').classList.toggle('hidden', !own);
+  $('allow').classList.toggle('hidden', !own || DEMO);
+  $('signup').classList.toggle('hidden', Boolean(me) || outside);
+  $('try').classList.toggle('hidden', Boolean(me));
+  $('enter').classList.toggle('hidden', !outside);
+  $('create-form').classList.toggle('hidden', outside);
+  $('home').disabled = busy;
   $('line').disabled = busy;
-  $('pay').textContent = !me ? 'Open in Circles to pay'
-    : unconfirmed ? 'Check my last payment'
+  const unsure = me && bill && myWaiting();
+  const left = due();
+  $('pay').disabled = !me || busy || (!left && !unsure);
+  $('pay').textContent = !me ? 'Sign in to Circles to pay'
+    : unsure ? 'Check my last payment'
     : left ? `Pay ${formatCrc(left)} CRC`
     : left === 0n ? 'Paid ✓'
     : paid && bill?.lines ? 'Pick your name first'
+    : failed ? 'Press Refresh before you pay'
     : 'Checking what is paid…';
-  $('signup').classList.toggle('hidden', Boolean(me) || !isMiniappMode());
-  $('allow').classList.toggle('hidden', !own);
+  guide();
 }
 
-const readPayments = async () => (demo ? { list: paid, waiting: [] } : payments(bill, sentFor(bill)));
+async function readPayments() {
+  const b = bill;
+  const read = await io.payments(b, me, sentFor(b));
+  if (read.lost.length) saveSent(b, sentFor(b).filter((s) => !read.lost.some((x) => x.tx === s.tx)));
+  return read;
+}
 
-async function refresh() {
+function row(text, tx) {
+  const li = document.createElement('li');
+  if (DEMO) {
+    li.textContent = text;
+    return li;
+  }
+  const a = document.createElement('a');
+  a.href = `https://gnosisscan.io/tx/${tx}`;
+  a.target = '_blank';
+  a.rel = 'noreferrer';
+  a.textContent = text;
+  li.append(a);
+  return li;
+}
+
+async function refresh({ quiet = false } = {}) {
   if (!bill) return;
   const turn = ++reads;
-  $('progress').textContent = 'Checking the chain…';
+  if (!quiet) $('progress').textContent = 'Checking the chain…';
   try {
-    const { list, truncated, waiting: open } = await readPayments();
+    const { list, truncated, unclear, waiting: open, lost } = await readPayments();
+    if (lost.some((s) => s.from === me)) status(LOST, 'error');
     if (turn !== reads) return; // a newer read is running
     paid = list;
     waiting = open;
+    failed = false;
     if (bill.lines) fillLines();
     refreshButtons();
+    const shown = bill;
     const s = summary(bill, list);
     $('progress').textContent = `${s.paid} of ${s.total} shares paid${truncated ? ' (only recent history checked)' : ''}`;
     $('payers').replaceChildren(
       ...list.map((p) => {
-        const li = document.createElement('li');
-        const line = p.line === null ? '' : `${bill.lines[p.line].name} · `;
-        const label = (who) => `${line}${who} · ${formatCrc(p.amount)} CRC ${p.full ? '✓' : '(partial)'}`;
-        const a = document.createElement(demo ? 'span' : 'a');
-        a.textContent = label(short(p.from));
-        if (!demo) {
-          Object.assign(a, { href: `https://gnosisscan.io/tx/${p.tx}`, target: '_blank', rel: 'noreferrer' });
-          profileName(p.from).then((name) => { if (name) a.textContent = label(`${name} (${short(p.from)})`); });
-        }
-        li.append(a);
+        const label = (who) => `${p.line === null ? '' : `${shown.lines[p.line].name} · `}${who} · ${formatCrc(p.amount)} CRC ${p.full ? '✓' : '(partial)'}`;
+        const li = row(label(short(p.from)), p.tx);
+        if (!DEMO) io.profileName(p.from).then((name) => { if (name) li.firstChild.textContent = label(`${name} (${short(p.from)})`); });
         return li;
       }),
+      ...unclear.map((p) => row(`Not counted: ${short(p.from)} sent several payments in one transaction. Check it by hand.`, p.tx)),
     );
   } catch (e) {
     if (turn !== reads) return;
+    failed = true;
+    refreshButtons();
     $('progress').textContent = 'Could not read the chain. Try Refresh.';
     console.error(e);
   }
 }
 
+/** Reads the form. Throws with a message for the user when something is missing. */
+function readForm() {
+  if ($('mode').value === 'lines') return { lines: parseLines($('lines').value) };
+  const people = Number($('people').value);
+  return { share: splitShare($('total').value, people), people };
+}
+
+function preview() {
+  let text = '';
+  try {
+    const f = readForm();
+    if (f.lines) text = `${f.lines.length} to pay, ${formatCrc(f.lines.reduce((s, x) => s + x.amount, 0n))} CRC in total.`;
+    else {
+      const typed = Math.round(Number($('total').value.trim().replace(',', '.')) * 100);
+      const rounded = f.share * BigInt(f.people) !== BigInt(typed) * 10n ** 16n;
+      text = `${f.people - 1} to pay, ${formatCrc(f.share)} CRC each${rounded ? ', rounded up to 0.01' : ''}.`;
+    }
+  } catch { /* the form is not finished yet; errors are shown on submit */ }
+  $('preview').textContent = text;
+}
+
+$('create-form').addEventListener('input', preview);
 $('create-form').addEventListener('submit', (ev) => {
   ev.preventDefault();
   try {
     if (!me) throw new Error('Open this app inside Circles so it knows where the money should go.');
-    const base = { to: me, id: newBillId(), title: $('title').value.trim().slice(0, 60) };
-    const people = Number($('people').value);
-    const made = $('mode').value === 'lines'
-      ? { ...base, lines: parseLines($('lines').value) }
-      : { ...base, share: splitShare($('total').value, people), people };
+    const made = { to: me, id: newBillId(), title: $('title').value.trim().slice(0, 60), ...readForm() };
     remember(made);
-    status('');
     load(made);
-    $('share').open = true;
   } catch (e) {
     status(e.message, 'error');
   }
@@ -187,88 +248,93 @@ async function confirm(b, p) {
   status('Waiting for confirmation…');
   let receipt;
   try {
-    receipt = await waitReceipt(p.tx);
+    receipt = await io.waitReceipt(p.tx);
   } catch {
-    throw new Error('Your payment was sent but is not confirmed yet. Press the button again to check it; it will not be sent twice.');
+    throw new Error('Your payment was sent but is not confirmed yet. Press "Check my last payment" in a moment. It will not be sent twice.');
   }
   // The wallet may have replaced the transaction (for example sped it up), so keep the hash that was mined.
   if (receipt.transactionHash !== p.tx) saveSent(b, sentFor(b).map((s) => (s.tx === p.tx ? { ...s, tx: receipt.transactionHash } : s)));
   // A smart-account bundle can succeed while our own call inside it reverted, so check the Hub event.
-  const moved = streamedAmount(receipt, p.from, b.to);
-  if (!moved) throw new Error('No CRC moved on chain.');
+  const moved = io.movedAmount(receipt, p.from, b.to);
+  if (!moved) throw new Error('No CRC moved on chain, so this payment did not go through.');
   status(`Payment of ${formatCrc(moved)} CRC confirmed.`, 'success');
 }
 
 $('pay').addEventListener('click', async () => {
   if (!me || !bill || busy) return;
-  if (demo) {
-    paid = addPayments(bill, paid, [{ from: me, line: chosenLine(), amount: due(), tx: 'demo' }]);
-    status('Demo payment done. In Circles, your wallet asks you to confirm the amount and the recipient first.', 'success');
-    return refresh();
-  }
   // Everything below uses this snapshot: the host can swap the bill or the wallet while we wait.
-  const b = bill, from = me, line = chosenLine();
+  const b = bill, from = me, line = chosenLine(), shown = due(), last = myWaiting();
   const check = () => { if (bill !== b || me !== from) throw new Error('The bill or the account changed, so nothing was sent.'); };
   busy = true;
   refreshButtons();
   try {
     // Read again right before paying, so nobody pays a share that was settled a moment ago.
     status('Checking what is already paid…');
-    const now = await readPayments();
+    const { list, waiting: open, lost } = await readPayments();
     check();
-    paid = now.list;
-    waiting = now.waiting;
-    const open = waiting.find((s) => s.from === from);
-    if (open) {
-      await confirm(b, open);
+    paid = list;
+    waiting = open;
+    if (lost.some((s) => s.from === from)) throw new Error(LOST);
+    if (myWaiting()) {
+      await confirm(b, myWaiting());
+    } else if (last) {
+      // The button said "Check my last payment", so it must never send a new one.
+      if (!list.some((p) => p.txs.some((tx) => tx.toLowerCase() === last.tx.toLowerCase()))) throw new Error('No CRC moved on chain, so your last payment did not go through. You can pay again.');
+      status('Your last payment is confirmed. See the list.', 'success');
     } else {
       if (b.lines && line === null) throw new Error('Pick your name first.');
-      const amount = remaining(b, paid, from, line);
-      if (!amount) throw new Error('This share is already paid.');
+      const amount = remaining(b, list, from, line);
+      if (!amount) throw new Error('This share is already paid. Nothing was sent.');
+      if (amount !== shown) throw new Error(`The open amount is now ${formatCrc(amount)} CRC. Nothing was sent. Check it and press Pay again.`);
       status('Finding a trust path…');
-      const txs = await buildPayment(from, b, amount, line);
+      const txs = await io.buildPayment(from, b, amount, line);
       check();
       status(`Confirm in your wallet: ${formatCrc(amount)} CRC to ${short(b.to)}${b.lines ? ` for ${b.lines[line].name}` : ''}.`);
-      const hashes = await sendTransactions(txs);
-      const p = { from, line, tx: hashes?.at(-1), at: Date.now() };
-      if (!p.tx) throw new Error('The wallet gave no transaction hash, so this page cannot confirm the payment. It may still arrive');
+      const tx = (await io.sendTransactions(txs))?.at(-1);
+      if (!tx) throw new Error('The wallet did not return a transaction id. Wait a minute, press Refresh and check the list before you pay again.');
+      const p = { from, line, tx, at: Date.now() };
       saveSent(b, [...sentFor(b), p]);
       await confirm(b, p);
     }
-    await refresh();
   } catch (e) {
-    const text = e.shortMessage || e.message || String(e);
-    const hint = /path/i.test(text) ? ` No trust path yet: ask the organizer to open this bill and allow your address ${from}.` : '';
-    status(`${text} — check the list above before paying again.${hint}`, 'error');
-    await refresh();
+    const text = /transfer path/i.test(e.message)
+      ? `No trust path to the organizer yet, or not enough CRC, so nothing was sent. Ask the organizer to open this bill and allow your address ${from}.`
+      : (e.shortMessage || e.message || String(e)).replace(/([^.!?…])$/, '$1.');
+    status(text, 'error');
   } finally {
+    await refresh();
     busy = false;
     refreshButtons();
   }
 });
 
-$('refresh').addEventListener('click', refresh);
+$('refresh').addEventListener('click', () => refresh());
 // The organizer keeps the bill open at the table, so new payments show up without pressing Refresh.
-setInterval(() => { if (bill && me === bill.to && !busy && !demo && !document.hidden) refresh(); }, 30_000);
+setInterval(() => { if (bill && me === bill.to && !busy && !DEMO && !document.hidden) refresh({ quiet: true }); }, 30_000);
 $('line').addEventListener('change', refreshButtons);
 $('mode').addEventListener('change', () => {
   const lines = $('mode').value === 'lines';
   $('equal-fields').classList.toggle('hidden', lines);
   $('lines-fields').classList.toggle('hidden', !lines);
+  preview();
 });
+$('home').addEventListener('click', goHome);
 $('remind').addEventListener('click', async () => {
   if (!paid) return status('Still reading the chain. Try again in a moment.');
   const text = reminder(bill, paid, $('link').value);
   try {
     await navigator.clipboard.writeText(text);
-    status('Reminder copied.', 'success');
+    status('Reminder copied. Paste it into the group chat.', 'success');
   } catch {
-    status(text);
+    $('remind-text').value = text;
+    $('remind-text').classList.remove('hidden');
+    $('remind-text').select();
+    status('Copying is blocked here. The text is selected below, copy it by hand.');
   }
 });
 $('signup').addEventListener('click', async () => {
   try {
-    await requestCreateAccount();
+    await io.requestCreateAccount();
     status('Signed in.', 'success');
   } catch (e) {
     status(e.message || 'Sign-up was cancelled.', 'error');
@@ -285,16 +351,16 @@ $('allow-form').addEventListener('submit', async (ev) => {
     const tx = trustTx(from, friend);
     // The Hub overwrites the old expiry, so a second call would cut an open-ended trust down to 30 days.
     status('Checking who you already trust…');
-    const until = await trustExpiry(from, friend);
+    const until = await io.trustExpiry(from, friend);
     if (until > BigInt(Math.floor(Date.now() / 1000) + (TRUST_DAYS - 1) * 86400)) {
       return status('You already trust this address, so nothing was sent. If the payment still fails, your friend may not have enough CRC.');
     }
     if (me !== from) throw new Error('The account changed, so nothing was sent.');
     status(`Confirm in your wallet: trust ${short(friend)} for ${TRUST_DAYS} days.`);
-    const hashes = await sendTransactions([tx]);
-    if (!hashes?.length) throw new Error('The wallet gave no transaction hash, so this page cannot confirm the trust.');
+    const hashes = await io.sendTransactions([tx]);
+    if (!hashes?.length) throw new Error('The wallet gave no transaction id, so this page cannot confirm the trust.');
     status('Waiting for confirmation…');
-    if (!trustSet(await waitReceipt(hashes.at(-1)), from, friend)) throw new Error('The trust was not set on chain.');
+    if (!trustSet(await io.waitReceipt(hashes.at(-1)), from, friend)) throw new Error('The trust was not set on chain.');
     status(`Trust confirmed for ${TRUST_DAYS} days. Ask your friend to try the payment again.`, 'success');
   } catch (e) {
     status(e.shortMessage || e.message || String(e), 'error');
@@ -307,42 +373,101 @@ $('allow-form').addEventListener('submit', async (ev) => {
 $('copy').addEventListener('click', async () => {
   try {
     await navigator.clipboard.writeText($('link').value);
-    status('Link copied.', 'success');
+    status('Link copied. Send it to your friends.', 'success');
   } catch {
+    $('link').closest('details').open = true;
     $('link').select();
-    status('Press and hold the link to copy it.');
+    status('Copying is blocked here. The link is selected below, copy it by hand.');
   }
 });
 
-onWalletChange((address) => {
-  if (demo) return;
+// Demo only: the guide bar and the pretend wallet.
+let nextStep = null;
+function guide() {
+  if (!DEMO || busy || (bill && !paid)) return;
+  nextStep = guideStep(bill, me, paid);
+  $('demo-text').textContent = `Step ${nextStep.n} of 6. ${nextStep.text}`;
+  $('demo-next').textContent = nextStep.action || '';
+  $('demo-next').classList.toggle('hidden', !nextStep.action);
+}
+$('demo-next').addEventListener('click', () => {
+  if (busy || !nextStep?.action) return;
+  if (nextStep.restart) {
+    io.become(ORGANIZER.address);
+    return goHome();
+  }
+  const { address, line } = nextStep.go;
+  if (bill && friends(bill)[1]?.address === address) io.seedPartial(bill);
+  $('line').value = line == null ? '' : String(line);
+  status('');
+  io.become(address);
+  refresh();
+});
+function askPretendWallet({ amount, to }) {
+  $('wallet-amount').textContent = `${formatCrc(amount)} CRC`;
+  $('wallet-to').textContent = `${ORGANIZER.name} · ${to}`;
+  const box = $('wallet');
+  box.returnValue = '';
+  box.showModal();
+  return new Promise((done) => box.addEventListener('close', () => done(box.returnValue === 'yes'), { once: true }));
+}
+if (DEMO) {
+  document.title = 'Demo · CRC Split';
+  $('demo').classList.remove('hidden');
+  $('title').value = SAMPLE.title;
+  $('lines').value = SAMPLE.lines;
+  $('total').value = SAMPLE.total;
+  $('people').value = SAMPLE.people;
+  $('mode').value = 'lines';
+  $('equal-fields').classList.add('hidden');
+  $('lines-fields').classList.remove('hidden');
+}
+$('enter').href = `https://circles.gnosis.io/playground?url=${encodeURIComponent(appUrl)}`;
+preview();
+
+io.onWalletChange((address) => {
   me = address ? getAddress(address) : null;
-  $('badge').textContent = me ? short(me) : isMiniappMode() ? 'Not signed in' : 'Preview (no wallet)';
+  const persona = DEMO && [ORGANIZER, ...(bill ? friends(bill) : [])].find((p) => p.address === me);
+  $('badge').textContent = persona ? `You are ${persona.name}` : me ? short(me) : io.isMiniappMode() ? 'Not signed in' : 'No wallet here';
+  noteOwn();
   refreshButtons();
   showRecent();
 });
 
+/** Lists a bill of your own that you opened from its link, for example on a second device. */
+function noteOwn() {
+  if (bill && me === bill.to && !recentBills().some((x) => x.id === bill.id)) remember(bill);
+}
+
+function goHome() {
+  if (busy) return;
+  bill = null;
+  paid = null;
+  waiting = [];
+  reads++;
+  status('');
+  $('bill').classList.add('hidden');
+  $('create').classList.remove('hidden');
+  if (query.has('data')) history.replaceState(null, '', DEMO ? '?demo=1' : location.pathname);
+  refreshButtons();
+  showRecent();
+}
+
 function load(b) {
   if (!b) return status('This bill link is not valid.', 'error');
+  if (isDemoAddress(b.to) !== DEMO) {
+    return status(DEMO ? 'This is a real bill. Open it without the demo.' : 'This bill was made in the demo, so it cannot be paid.', 'error');
+  }
   bill = b;
   paid = null;
   waiting = [];
+  failed = false;
+  status('');
   $('line').replaceChildren();
+  $('payers').replaceChildren();
+  noteOwn();
   showBill();
 }
-const fromUrl = new URLSearchParams(location.search).get('data');
-if (demo) {
-  // Invented people on addresses nobody uses. Nothing is read from or sent to the chain.
-  const person = (n) => getAddress(`0x${String(n).padStart(40, '0')}`);
-  const crc = (cents) => BigInt(cents) * 10n ** 16n;
-  me = person(9);
-  bill = { to: person(1), id: newBillId(), title: 'Weekend trip', lines: [{ name: 'Ada', amount: crc(2400) }, { name: 'Bruno', amount: crc(1800) }, { name: 'You', amount: crc(1250) }] };
-  paid = addPayments(bill, [], [{ from: person(2), line: 0, amount: crc(2400), tx: 'demo' }, { from: person(3), line: 1, amount: crc(900), tx: 'demo' }]);
-  $('badge').textContent = 'Demo';
-  $('demo-note').classList.remove('hidden');
-  for (const id of ['share', 'refresh']) $(id).classList.add('hidden');
-  showBill();
-} else {
-  if (fromUrl) load(decodeBill(fromUrl));
-  onAppData((data) => load(decodeBill(data, true)));
-}
+const fromUrl = query.get('data');
+if (fromUrl) load(decodeBill(fromUrl));
+io.onAppData((data) => load(decodeBill(data, true)));
