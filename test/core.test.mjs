@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { encodeAbiParameters, encodeEventTopics, parseAbi, decodeFunctionData } from 'viem';
 import { encodeCrcV2TransferData } from '@aboutcircles/sdk-utils';
-import { HUB, splitShare, newBillId, encodeBill, decodeBill, shareLink, annotationText, streamedAmount, collectPayments, reference, trustTx, parseLines, remaining, addPayments, summary, reminder } from '../src/core.js';
+import { HUB, splitShare, newBillId, encodeBill, decodeBill, shareLink, annotationText, streamedAmount, collectPayments, reference, trustTx, parseLines, remaining, addPayments, summary, reminder, formatCrc } from '../src/core.js';
 
 const A = '0x000000000000000000000000000000000000dEaD';
 const B = '0x1111111111111111111111111111111111111111';
@@ -104,4 +104,13 @@ test('a payment confirmed locally is added once and settles the share', () => {
   assert.equal(first[0].full, false);
   const both = addPayments(bill, first, [{ from: B, line: null, amount: 10n * E18, tx: 't2' }]);
   assert.deepEqual([both.length, both[0].full, both[0].txs, first[0].txs], [1, true, ['t1', 't2'], ['t1']]);
+});
+test('an odd partial payment leaves a remainder the SDK can settle exactly', () => {
+  const b = { to: '0x000000000000000000000000000000000000dEaD', share: 10n * 10n ** 18n, people: 2, id: '00000000000000c1', title: '' };
+  const from = '0x1111111111111111111111111111111111111111';
+  const pay = (amount) => addPayments(b, [], [{ from, line: null, amount, tx: '0x01' }]);
+  // TransferBuilder cuts amounts to 6 decimals, so the rest must be a whole cent or it can never reach zero.
+  assert.equal(remaining(b, pay(3333333333333333333n), from), 667n * 10n ** 16n);
+  assert.equal(remaining(b, pay(10n * 10n ** 18n - 5n), from), 0n);
+  assert.equal(formatCrc(3333333333333333333n), '3.333333');
 });

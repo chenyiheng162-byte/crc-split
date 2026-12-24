@@ -12,6 +12,7 @@ let busy = false;
 let paid = null; // last payments read from the chain; null = not read yet
 let reads = 0;
 const confirmed = []; // payments confirmed here that the indexer may not list yet
+const pending = new Set(); // payments sent from here whose receipt has not been seen
 
 function status(text, kind = 'info') {
   $('status').textContent = text;
@@ -98,6 +99,7 @@ function refreshButtons() {
   $('who').classList.toggle('hidden', !bill?.lines || own);
   const left = due();
   $('pay').disabled = !me || busy || !left;
+  $('line').disabled = busy;
   $('pay').textContent = !me ? 'Open in Circles to pay'
     : left ? `Pay ${formatCrc(left)} CRC`
     : left === 0n ? 'Paid ✓'
@@ -162,32 +164,56 @@ $('create-form').addEventListener('submit', (ev) => {
   }
 });
 
+/** Waits for a sent payment and records what moved. Clears it once the chain has given an answer. */
+async function confirm(p) {
+  status('Waiting for confirmation…');
+  let receipt;
+  try {
+    receipt = await waitReceipt(p.hash);
+  } catch {
+    throw new Error('Your payment was sent but is not confirmed yet. Press the button again to check it; it will not be sent twice.');
+  }
+  pending.delete(p);
+  // A smart-account bundle can succeed while our own call inside it reverted, so check the Hub event.
+  const moved = streamedAmount(receipt, p.from, p.to);
+  if (!moved) throw new Error('No CRC moved on chain.');
+  confirmed.push({ bill: p.bill, from: p.from, line: p.line, amount: moved, tx: receipt.transactionHash });
+  status(`Payment of ${formatCrc(moved)} CRC confirmed.`, 'success');
+}
+
 $('pay').addEventListener('click', async () => {
   if (!me || !bill || busy) return;
+  // Everything below uses this snapshot: the host can swap the bill or the wallet while we wait.
+  const b = bill, from = me, line = chosenLine();
+  const check = () => { if (bill !== b || me !== from) throw new Error('The bill or the account changed, so nothing was sent.'); };
   busy = true;
   refreshButtons();
   try {
-    // Read again right before paying, so nobody pays a share that was settled a moment ago.
-    status('Checking what is already paid…');
-    const line = chosenLine();
-    paid = (await readPayments()).list;
-    const amount = due();
-    if (!amount) throw new Error(amount === 0n ? 'This share is already paid.' : 'Pick your name first.');
-    status('Finding a trust path…');
-    const txs = await buildPayment(me, bill, amount, line);
-    status('Confirm in your wallet…');
-    const hashes = await sendTransactions(txs);
-    status('Waiting for confirmation…');
-    const receipt = await waitReceipt(hashes.at(-1));
-    // A smart-account bundle can succeed while our own call inside it reverted, so check the Hub event.
-    const moved = streamedAmount(receipt, me, bill.to);
-    if (!moved) throw new Error('No CRC moved on chain.');
-    confirmed.push({ bill: bill.id, from: me, line, amount: moved, tx: receipt.transactionHash });
-    status('Payment confirmed.', 'success');
+    const sent = [...pending].find((p) => p.bill === b.id && p.from === from);
+    if (sent) {
+      await confirm(sent);
+    } else {
+      // Read again right before paying, so nobody pays a share that was settled a moment ago.
+      status('Checking what is already paid…');
+      const { list } = await readPayments();
+      check();
+      paid = list;
+      if (b.lines && line === null) throw new Error('Pick your name first.');
+      const amount = remaining(b, list, from, line);
+      if (!amount) throw new Error('This share is already paid.');
+      status('Finding a trust path…');
+      const txs = await buildPayment(from, b, amount, line);
+      check();
+      status(`Confirm in your wallet: ${formatCrc(amount)} CRC to ${short(b.to)}${b.lines ? ` for ${b.lines[line].name}` : ''}.`);
+      const hashes = await sendTransactions(txs);
+      const p = { bill: b.id, from, to: b.to, line, hash: hashes.at(-1) };
+      pending.add(p);
+      await confirm(p);
+    }
     await refresh();
   } catch (e) {
     const text = e.shortMessage || e.message || String(e);
-    const hint = /path/i.test(text) ? ` No trust path yet: ask the organizer to open this bill and allow your address ${me}.` : '';
+    const hint = /path/i.test(text) ? ` No trust path yet: ask the organizer to open this bill and allow your address ${from}.` : '';
     status(`${text} — check the list below before paying again.${hint}`, 'error');
     await refresh();
   } finally {

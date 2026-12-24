@@ -19,16 +19,16 @@ const copied = [];
 for (const [k, value] of Object.entries({ window, document: window.document, location: window.location, localStorage: window.localStorage, Option, navigator: { clipboard: { writeText: async (t) => copied.push(t) } } }))
   Object.defineProperty(globalThis, k, { value, configurable: true });
 
-let setWallet, openLink, chainRows = [], chainDown = false, moved = 0n;
+let setWallet, openLink, chainRows = [], chainDown = false, moved = 0n, onRead = null, slow = false;
 const sent = [];
 mock.module('@aboutcircles/miniapp-sdk', { namedExports: {
   onWalletChange: (f) => { setWallet = f; }, onAppData: (f) => { openLink = f; }, isMiniappMode: () => true,
   requestCreateAccount: async () => {}, sendTransactions: async (txs) => { sent.push(txs[0]); return ['0xaa']; } } });
 mock.module('../src/chain.js', { namedExports: {
   profileName: async () => null,
-  payments: async (b) => { if (chainDown) throw new Error('down'); return { list: addPayments(b, [], chainRows), truncated: false }; },
+  payments: async (b) => { if (chainDown) throw new Error('down'); onRead?.(); return { list: addPayments(b, [], chainRows), truncated: false }; },
   buildPayment: async (from, b, amount, line) => { moved = amount; return [{ from, amount, line }]; },
-  waitReceipt: async () => ({ transactionHash: '0xaa' }) } });
+  waitReceipt: async () => { if (slow) throw new Error('Timed out'); return { transactionHash: '0xaa' }; } } });
 const core = await import('../src/core.js');
 mock.module('../src/core.js', { namedExports: { ...core, streamedAmount: () => moved } });
 console.error = () => {};
@@ -86,4 +86,34 @@ test('equal bill asks only for the rest, and stays closed while the chain cannot
   chainDown = true; openLink(atob(equal)); await settle();
   assert.equal($('pay').disabled, true);
   assert.match($('progress').textContent, /Could not read the chain/);
+});
+test('changing the name or the bill while a payment is prepared never mixes up amounts', async () => {
+  chainDown = false; chainRows = [];
+  const fresh = (id) => atob(core.encodeBill({ ...decodeBill(uneven), id }));
+  openLink(fresh('00000000000000a1')); await settle();
+  $('line').value = '0'; fire($('line'), 'change');
+  onRead = () => { onRead = null; $('line').value = '1'; };
+  $('pay').click(); await settle();
+  assert.deepEqual(sent.at(-1), { from: BEN, amount: 125n * E18 / 10n, line: 0 });
+  openLink(fresh('00000000000000a2')); await settle();
+  $('line').value = '0'; fire($('line'), 'change');
+  const before = sent.length;
+  onRead = () => { onRead = null; openLink(atob(equal)); };
+  $('pay').click(); await settle();
+  assert.equal(sent.length, before);
+  assert.match($('status').textContent, /changed/);
+});
+test('a payment whose confirmation timed out is checked again, not sent again', async () => {
+  chainRows = []; slow = true;
+  openLink(atob(core.encodeBill({ ...decodeBill(equal), id: '00000000000000b1' }))); await settle();
+  const before = sent.length;
+  $('pay').click(); await settle();
+  assert.equal(sent.length, before + 1);
+  assert.match($('status').textContent, /not confirmed yet/);
+  $('pay').click(); await settle();
+  assert.equal(sent.length, before + 1);
+  slow = false;
+  $('pay').click(); await settle();
+  assert.equal(sent.length, before + 1);
+  assert.equal($('pay').textContent, 'Paid ✓');
 });

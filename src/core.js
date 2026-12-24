@@ -55,7 +55,9 @@ export function parseLines(text) {
   });
 }
 
-export const formatCrc = (atto) => formatUnits(atto, 18);
+const MICRO = 10n ** 12n; // the SDK cuts transfers to 6 decimals
+
+export const formatCrc = (atto) => formatUnits(atto - (atto % MICRO), 18);
 
 export function newBillId(random = (b) => crypto.getRandomValues(b)) {
   return Array.from(random(new Uint8Array(8)), (x) => x.toString(16).padStart(2, '0')).join('');
@@ -174,7 +176,9 @@ export function remaining(bill, list, payer, line = null) {
   const mine = bill.lines ? list.filter((p) => p.line === line) : list.filter((p) => p.from.toLowerCase() === String(payer).toLowerCase());
   const due = bill.lines ? bill.lines[line].amount : bill.share;
   const got = mine.reduce((sum, p) => sum + p.amount, 0n);
-  return got >= due ? 0n : due - got;
+  const left = due - got;
+  if (left < MICRO) return 0n; // too small to be sent at all
+  return ((left + CENT - 1n) / CENT) * CENT; // whole cents, so one payment can always close the share
 }
 
 export function summary(bill, list) {

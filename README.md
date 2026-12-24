@@ -7,8 +7,12 @@ Split a bill in CRC, in equal shares or a different amount per person. The organ
 ## New in 0.2
 - **Different amounts:** type one `Name amount` per line (up to 12). The payer picks a name and pays that line. Anyone can cover a line for someone else.
 - **Pay only what is left:** someone who paid part of a share is asked for the rest, and a settled share cannot be paid again by mistake. The list is read again right before the wallet opens.
+- **No double sends:** if a confirmation times out, the button checks the payment already sent instead of sending another (until the page is closed).
 - **Your bills:** bills you created are remembered on your device, so a lost link does not lose the bill.
 - **Reminder text:** one button copies who still owes what, ready for the group chat.
+
+## Similar apps
+Bill splitting in CRC is not a new idea. Circles Garage already had [SplitCircle](https://github.com/amelie81/splitcircle), SplitCircles and Circles Splitter (`crc-split.vercel.app`, unrelated to this project despite the similar name). SplitCircle keeps a running group ledger on its own server. CRC Split is for a single bill: the whole bill is in the link, there is no server or group to join, and "paid" is read from the chain.
 
 ## How it uses Circles
 - Runs as a mini app in the Circles host (`@aboutcircles/miniapp-sdk`). The host wallet signs; the app holds no keys.
