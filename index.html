@@ -12,8 +12,8 @@
   <meta name="description" content="Split a bill in CRC. Friends open one link and pay their part inside Circles." />
   <title>CRC Split — share a bill in Circles</title>
   <link rel="icon" href="./logo.svg" />
-  <script type="module" crossorigin src="./assets/index-CeiZrrrI.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-DjGbLa-c.css">
+  <script type="module" crossorigin src="./assets/index-B62927Bs.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-BJxutAA_.css">
 </head>
 <body>
   <main>
@@ -25,7 +25,7 @@
     <header><h1>CRC Split</h1><span id="badge" class="badge">…</span></header>
     <section id="create" class="card">
       <p class="lead">Paid for dinner or event supplies? Split it in CRC. Friends open one link and pay their part.</p>
-      <p id="try" class="try hidden"><a href="?demo=1">Try the one-minute demo</a> <span class="muted">No wallet needed.</span></p>
+      <p id="try" class="try hidden"><a class="button secondary" href="?demo=1">Try the demo, no wallet needed</a></p>
       <a id="enter" class="button hidden" target="_blank" rel="noreferrer">Open in Circles to make a bill</a>
       <div id="how" class="hidden">
         <h2>How it works</h2>
@@ -66,6 +66,8 @@
       <button id="pay" type="button" disabled>Pay</button>
       <a id="open" class="button hidden" target="_blank" rel="noreferrer">Open in Circles to pay</a>
       <p id="signin-hint" class="muted hidden">Already on Circles? Use the sign-in button Circles shows above this app.</p>
+      <button id="ask" type="button" class="secondary hidden">Copy a message for the organizer</button>
+      <textarea id="ask-text" class="hidden" rows="5" readonly aria-label="Message for the organizer"></textarea>
       <button id="signup" type="button" class="secondary hidden">Create a free Circles account</button>
       <div id="share" class="hidden">
         <button id="copy" type="button">Copy bill link</button>
@@ -73,6 +75,7 @@
         <textarea id="remind-text" class="hidden" rows="4" readonly aria-label="Reminder text"></textarea>
       </div>
       <div class="row"><p id="progress"></p><button id="refresh" type="button" class="link">Refresh</button></div>
+      <p id="open-shares" class="muted hidden"></p>
       <ul id="payers"></ul>
       <details id="allow" class="hidden">
         <summary>A friend cannot pay? Allow their CRC</summary>
