@@ -4,25 +4,41 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>CRC Split — share a bill in Circles</title>
-  <script type="module" crossorigin src="./assets/index-D4Dym8j8.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-D-4svw_7.css">
+  <script type="module" crossorigin src="./assets/index-Di6CjYOL.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-_36CuKWa.css">
 </head>
 <body>
   <main>
     <header><h1>CRC Split</h1><span id="badge" class="badge">…</span></header>
+    <p id="demo-note" class="status hidden">Demo with invented people. Nothing here is read from or sent to the chain. <a href="./">Leave the demo</a></p>
     <section id="create" class="card">
       <p>Paid for dinner or event supplies? Split it in CRC. Friends open one link and pay their share; the list updates from the chain.</p>
       <form id="create-form">
         <label>What was it for? <input id="title" maxlength="60" placeholder="Friday pizza" /></label>
-        <label>Total (CRC) <input id="total" inputmode="decimal" required placeholder="120" /></label>
-        <label>People, including you <input id="people" type="number" min="2" max="100" value="4" required /></label>
+        <label>How to split
+          <select id="mode"><option value="equal">Equal shares</option><option value="lines">Different amounts</option></select>
+        </label>
+        <div id="equal-fields">
+          <label>Total (CRC) <input id="total" inputmode="decimal" placeholder="120" /></label>
+          <label>People, including you <input id="people" type="number" min="2" max="100" value="4" /></label>
+        </div>
+        <div id="lines-fields" class="hidden">
+          <label>Who owes you, one per line <textarea id="lines" rows="4" placeholder="Ana 12.50&#10;Ben 30"></textarea></label>
+          <p class="muted">Leave yourself out. Names travel in the link, so nicknames are fine.</p>
+        </div>
         <button type="submit">Create bill link</button>
       </form>
+      <div id="recent" class="hidden">
+        <h2>Your bills on this device</h2>
+        <ul id="recent-list"></ul>
+      </div>
+      <p class="muted">No wallet at hand? <a href="?demo">Try a demo bill</a>.</p>
     </section>
     <section id="bill" class="card hidden">
       <h2 id="bill-title"></h2>
       <p id="bill-share" class="big"></p>
       <p class="muted">Money goes to <span id="bill-to" class="mono"></span></p>
+      <label id="who" class="hidden">Who are you? <select id="line"></select></label>
       <button id="pay" type="button" disabled>Pay</button>
       <button id="signup" type="button" class="secondary hidden">Create a free Circles account</button>
       <p id="progress" class="muted"></p>
@@ -36,11 +52,12 @@
           <button id="allow-button" type="submit" class="secondary">Trust for 30 days</button>
         </form>
       </details>
-      <details>
+      <details id="share">
         <summary>Share this bill</summary>
         <img id="qr" alt="QR code for the bill link" />
         <input id="link" readonly />
         <button id="copy" type="button" class="secondary">Copy link</button>
+        <button id="remind" type="button" class="secondary">Copy a reminder for the group chat</button>
       </details>
     </section>
     <p id="status" class="status hidden" role="status"></p>
