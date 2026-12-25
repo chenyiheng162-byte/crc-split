@@ -23,18 +23,38 @@ export async function profileName(address) {
   }
 }
 
+// Without a limit the pathfinder can answer with a thousand hops, which need more gas than a block holds.
+const PATH = { useWrappedBalances: true, maxTransfers: 60 };
+const CENT = 10n ** 16n;
+
 /** `amount` defaults to the equal share; `line` is the person index on an uneven bill. */
 export async function buildPayment(from, bill, amount = bill.share, line = null) {
   const txData = hexToBytes(encodeCrcV2TransferData([reference(bill.id, line)], 0x0001));
   const txs = await new TransferBuilder(circlesConfig[100]).constructAdvancedTransfer(getAddress(from), bill.to, amount, {
-    useWrappedBalances: true,
+    ...PATH,
     txData,
   });
   return txs.map((t) => ({ to: t.to, data: t.data, value: `0x${(t.value ?? 0n).toString(16)}` }));
 }
 
-/** The most CRC Circles can move from `from` to `to` right now, with the same options as buildPayment. Read-only. */
-export const reach = (from, to) => rpc.pathfinder.findMaxFlow({ from: getAddress(from), to: getAddress(to), useWrappedBalances: true });
+/**
+ * How much of `want` one payment can move from `from` to `to` right now, in whole cents. Read-only.
+ * A short path for a big amount often carries less than asked, and asking for exactly that carries less again.
+ * So every step asks for a smaller amount until a path carries all of it: buildPayment then finds the same path.
+ */
+export async function reach(from, to, want, findPath = (p) => rpc.pathfinder.findPath(p)) {
+  let ask = want - (want % CENT);
+  for (let i = 0; i < 16 && ask > 0n; i++) {
+    const { maxFlow } = await findPath({ from: getAddress(from), to: getAddress(to), targetFlow: ask, ...PATH });
+    if (maxFlow >= ask) return ask;
+    if (maxFlow < CENT) return 0n;
+    const less = i < 4 ? (ask * 9n) / 10n : ask / 2n;
+    const next = maxFlow < less ? maxFlow : less;
+    ask = next - (next % CENT);
+  }
+  if (ask <= 0n) return 0n;
+  throw new Error('No short path found'); // unknown, which is not the same as "cannot pay"
+}
 
 /** People whose Circles profile matches a name. Names are not unique, so callers must show the address. */
 export async function findPeople(name, limit = 5) {

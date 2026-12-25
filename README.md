@@ -21,7 +21,7 @@ With one account you can already make a bill and use "Can a friend pay?" on it, 
 - Each payment carries a CrcV2 transfer annotation `split:<bill id>`, or `split:<bill id>:<line>` on a bill with different amounts.
 - "Paid" is counted only from the Hub `StreamCompleted` event of the annotated transaction, so a note alone cannot mark anyone as paid. The app has no server of its own. It reads payments through the public Circles endpoint, so the list is only as quick as that endpoint.
 - A visitor without an account can open the host's create-account dialog from the bill page.
-- The Circles pathfinder is asked how much can move from the payer to the organizer (`findMaxFlow`) before the payer presses Pay. If that is less than the share, the button offers the part that works.
+- The Circles pathfinder is asked how much can move from the payer to the organizer (`findPath`, at most 60 transfers) before the payer presses Pay. If that is less than the share, the button offers the part that works.
 - The organizer can look up a friend by Circles name or address and see whether they can pay, before sending the link. Read-only.
 - If there is no trust path, the payer is shown their address, and the organizer can trust it for 30 days (`Hub.trust`), with a plain-language warning first.
 
@@ -36,6 +36,7 @@ Bill splitting in CRC is not a new idea. Circles Garage lists SplitCircles and C
 - If the wallet reports an error for a payment that did go out, the app only learns about it from the chain. It reads the chain before every payment, but the indexer can be some seconds behind.
 - A bill link is not signed. Someone who edits a link before passing it on can change the recipient, so check the name and address on the page.
 - The "can pay" answers are a snapshot. Balances and trust change, and the pathfinder does not say whether trust or balance is the limit.
+- One payment uses at most 60 transfers, because longer paths can need more gas than a block holds. When the CRC is spread over many tokens, the offered part can therefore be much less than the trust graph could move in several payments.
 - Circles names are not unique, so the check shows the full address of each match (at most five).
 - Payments made by plain ERC-20 wrapper transfers, outside this app, are not counted.
 - Signing has only been exercised against a mock host and `eth_call` simulation, not yet with a real wallet.
@@ -55,7 +56,8 @@ npm run build
 ## New in 0.4
 - **Can a friend pay?** The organizer types a Circles name or address and sees whether that person can pay a share now, before the link goes out. If not, the address can be put into the "allow" form in one tap.
 - **Pay the part that works:** a payer whose share is larger than what Circles can move is offered the possible part ("Pay 8 of 12 CRC") and asked for the rest later. In 0.3 the payment failed with a technical message.
-- **No dead button:** a payer without any trust path sees that before pressing Pay, with the message for the organizer right there.
+- **No dead button:** a payer without any trust path sees that before pressing Pay, with the message for the organizer right there. This also works when they open the link first and sign in after.
+- **Payments that fit in a block:** the pathfinder is asked for at most 60 transfers. Without that limit it could answer a share with over a thousand of them, and such a payment can never be sent.
 
 ## New in 0.3.2
 - Inside Circles but signed out, the form says where to sign in before you create a bill. It used to say "Open this app inside Circles", which was no help there.

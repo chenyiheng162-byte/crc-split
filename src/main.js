@@ -20,7 +20,7 @@ let paid = null; // last payments read from the chain; null = not read yet
 let failed = false; // the last read of the chain did not work
 let reads = 0;
 let noPath = null; // the bill and payer for which no trust path was found
-let reach = null; // { bill, from, most }: the most Circles can move from this payer to this organizer
+let reach = null; // { bill, from, want, most }: how much of `want` one payment can move from this payer to the organizer
 let waiting = []; // payments sent from this device that have no receipt yet
 
 /** Lists in localStorage. It may be blocked inside an iframe; values then live for this visit only, as in the demo. */
@@ -86,19 +86,17 @@ function due() {
   return remaining(bill, paid, me, chosenLine());
 }
 
-/** The most that can move for the bill and payer on screen, or null while unknown. */
-const reachNow = () => (reach && reach.bill === bill && reach.from === me ? reach.most : null);
+/** How much of the open amount can move for the bill and payer on screen, or null while unknown. */
+const reachNow = () => (reach && reach.bill === bill && reach.from === me && reach.want === due() ? reach.most : null);
 
 /** Asks the pathfinder before the payer presses Pay. If it cannot be read, paying works as it would without it. */
 async function readReach() {
-  const b = bill, from = me;
-  if (!from || from === b.to) return null;
-  const most = await io.reach(from, b.to).catch(() => null);
-  if (bill === b && me === from) {
-    reach = { bill: b, from, most };
-    refreshButtons();
-  }
-  return most;
+  const b = bill, from = me, want = due();
+  if (!want || from === b.to) return;
+  const most = await io.reach(from, b.to, want).catch(() => null);
+  if (bill !== b || me !== from || due() !== want) return;
+  reach = { bill: b, from, want, most };
+  refreshButtons();
 }
 
 function fillLines() {
@@ -171,7 +169,7 @@ function refreshButtons() {
   const unsure = me && bill && myWaiting();
   $('reach').classList.toggle('hidden', !partial || Boolean(unsure));
   $('reach').textContent = !partial ? ''
-    : now ? `Circles can move ${formatCrc(now)} of your ${formatCrc(left)} CRC to the organizer now. Pay that part, and the page asks for the rest later. To pay more, get more CRC or ask the organizer to allow yours.`
+    : now ? `Circles can move ${formatCrc(now)} of your ${formatCrc(left)} CRC to the organizer in one payment now. Pay that part, and the page then checks the rest. If the rest gets stuck, get more CRC or ask the organizer to allow yours.`
     : 'Circles finds no way to move your CRC to the organizer yet, or your account has none. The button below copies a message with your address, so they can allow your CRC. Then press Refresh.';
   $('pay').disabled = !me || busy || (!now && !unsure);
   $('pay').textContent = !me ? 'Sign in to Circles to pay'
@@ -220,7 +218,7 @@ async function refresh({ quiet = false } = {}) {
     failed = false;
     if (bill.lines) fillLines();
     refreshButtons();
-    if (me && me !== bill.to) readReach();
+    readReach();
     const shown = bill;
     const s = summary(bill, list);
     $('progress').textContent = `${s.paid} of ${s.total} shares paid${truncated ? ' (only recent history checked)' : ''}`;
@@ -326,7 +324,7 @@ $('pay').addEventListener('click', async () => {
       if (!amount) throw new Error('This share is already paid. Nothing was sent.');
       if (amount !== shown) throw new Error(`The open amount is now ${formatCrc(amount)} CRC. Nothing was sent. Check it and press Pay again.`);
       status('Finding a trust path…');
-      const most = payable(amount, await readReach());
+      const most = payable(offer, await io.reach(from, b.to, offer).catch(() => null));
       check();
       if (most < offer) throw new Error(most ? `Circles can move ${formatCrc(most)} CRC to the organizer now, less than the button said. Nothing was sent. Check it and press Pay again.` : 'No valid transfer path found');
       const txs = await io.buildPayment(from, b, offer, line);
@@ -358,7 +356,7 @@ $('pay').addEventListener('click', async () => {
 $('refresh').addEventListener('click', () => refresh());
 // The organizer keeps the bill open at the table, so new payments show up without pressing Refresh.
 setInterval(() => { if (bill && me === bill.to && !busy && !DEMO && !document.hidden) refresh({ quiet: true }); }, 30_000);
-$('line').addEventListener('change', refreshButtons);
+$('line').addEventListener('change', () => { refreshButtons(); readReach(); });
 $('mode').addEventListener('change', () => {
   const lines = $('mode').value === 'lines';
   $('equal-fields').classList.toggle('hidden', lines);
@@ -445,7 +443,7 @@ $('check-form').addEventListener('submit', async (ev) => {
       address.className = 'mono muted';
       li.append(answer, address);
       $('check-list').append(li);
-      const most = await io.reach(p.address, to).catch(() => null);
+      const most = await io.reach(p.address, to, largestOpen(b, paid ?? [])).catch(() => null);
       if (!current()) return;
       answer.textContent = most === null ? `${p.name}: could not be checked. Try again in a moment.` : canPayText(b, p.name, most, paid ?? []);
       if (most === null || most >= largestOpen(b, paid ?? [])) continue;
@@ -526,6 +524,8 @@ io.onWalletChange((address) => {
   noteOwn();
   refreshButtons();
   showRecent();
+  // Friends often open the link first and sign in after: read their payments and their trust path now.
+  if (bill && me && !busy && !DEMO) refresh({ quiet: true });
 });
 
 /** Lists a bill of your own that you opened from its link, for example on a second device. */

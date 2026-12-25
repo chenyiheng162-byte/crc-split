@@ -267,8 +267,8 @@ export function canPayText(bill, name, reach, list = []) {
   if (!open.length) return 'Everyone has paid, so nothing is open on this bill.';
   if (payable(MAX_CRC, reach) === 0n) return `${name} cannot pay you yet: Circles finds no way to move their CRC to you, or they have none.`;
   const enough = open.filter((x) => reach >= x.amount);
-  if (enough.length === open.length) return bill.lines && open.length > 1 ? `${name} can pay any open share on this bill now.` : `${name} can pay ${bill.lines ? open[0].name : 'a full share'} now (${formatCrc(open[0].amount)} CRC).`;
-  const most = `Circles can move up to ${formatCrc(payable(MAX_CRC, reach))} CRC from ${name} to you now.`;
+  if (enough.length === open.length) return bill.lines && open.length > 1 ? `${name} can pay any open share on this bill now.` : `${name} can pay ${bill.lines ? `the share of ${open[0].name}` : 'a full share'} now (${formatCrc(open[0].amount)} CRC).`;
+  const most = `Circles can move up to ${formatCrc(payable(MAX_CRC, reach))} CRC from ${name} to you in one payment now.`;
   return enough.length ? `${most} That covers ${enough.map((x) => x.name).join(', ')}, not the other open shares.` : `${most} That is a part of ${bill.lines ? 'any open share' : `the ${formatCrc(bill.share)} CRC share`}.`;
 }
 
@@ -288,7 +288,7 @@ export function openShares(bill, list) {
 
 /** Message a payer can send when Circles finds no path to the organizer. The full address is what the organizer needs. */
 export function pathRequest(bill, payer, link, part = null) {
-  const why = part ? `could pay only ${formatCrc(part)} CRC of my part of "${bill.title || 'Shared bill'}" now: Circles cannot move more from me to you` : `could not pay my part of "${bill.title || 'Shared bill'}" yet: Circles found no way to move my CRC to you`;
+  const why = part ? `could pay only ${formatCrc(part)} CRC of my part of "${bill.title || 'Shared bill'}" now: Circles could not move more in one payment` : `could not pay my part of "${bill.title || 'Shared bill'}" yet: Circles found no way to move my CRC to you`;
   return `I ${why}. If you know me, open the bill, tap "A friend cannot pay? Allow their CRC" and paste my address:\n${payer}\n${link}`;
 }
 

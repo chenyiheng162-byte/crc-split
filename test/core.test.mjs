@@ -204,7 +204,7 @@ test('the check for a friend says what they can pay and what not', () => {
   assert.match(canPayText(two, 'Eva', 6n * E18), /covers Ana, not the other/);
   assert.match(canPayText(two, 'Eva', 2n * E18), /part of any open share/);
   const ben = addPayments(two, [], [{ from: B, line: 1, amount: 20n * E18, tx: '0x1' }]);
-  assert.equal(canPayText(two, 'Eva', 6n * E18, ben), 'Eva can pay Ana now (5 CRC).');
+  assert.equal(canPayText(two, 'Eva', 6n * E18, ben), 'Eva can pay the share of Ana now (5 CRC).');
   assert.equal(largestOpen(two, ben), 5n * E18);
   assert.match(canPayText(two, 'Eva', 0n, addPayments(two, ben, [{ from: B, line: 0, amount: 5n * E18, tx: '0x2' }])), /Everyone has paid/);
   assert.match(pathRequest(bill, B, 'L', 8n * E18), /could pay only 8 CRC/);

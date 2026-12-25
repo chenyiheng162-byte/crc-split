@@ -3,8 +3,9 @@
 import assert from 'node:assert/strict';
 import { createPublicClient, http, parseAbiItem } from 'viem';
 import { gnosis } from 'viem/chains';
-import { HUB, decodeBill, encodeBill, formatCrc, payable, streamedAmount } from '../src/core.js';
-import { buildPayment, reach } from '../src/chain.js';
+import { HUB, decodeBill, encodeBill, formatCrc, streamedAmount } from '../src/core.js';
+import { CirclesRpc } from '@aboutcircles/sdk-rpc';
+import { buildPayment } from '../src/chain.js';
 import { openChrome, problems, serve } from './chrome.mjs';
 
 const server = await serve(`<!doctype html><meta name="viewport" content="width=device-width"><body style="margin:0"><iframe id="f" style="width:100%;height:100vh;border:0;display:block"></iframe><script>
@@ -81,7 +82,11 @@ try {
     await app(`$('check-name').value = '0x1234000000000000000000000000000000abcdef'; for (const p of $('check-list').querySelectorAll('p')) p.textContent = p.className ? '0x1234000000000000000000000000000000abcdef' : p.textContent.replace(/^.*?(?= can)/, 'Friend');`);
     await shot(shotName);
   }
-  console.log('ok the organizer can check whether a friend can pay');
+  await app(`$('check-name').value = 'martin'; $('check-form').requestSubmit();`);
+  await until(`return $('check-list').children.length > 0 && !$('check-list').textContent.includes('checking…')`, 'search by name');
+  assert.ok(await app(`return [...$('check-list').querySelectorAll('.mono')].every((p) => /^0x[0-9a-fA-F]{40}$/.test(p.textContent))`));
+  assert.equal(await app(`return $('check-list').textContent.includes('could not be checked')`), false);
+  console.log('ok the organizer can check whether a friend can pay, by address and by name');
 
   const data = new URL(new URL(link).searchParams.get('url')).searchParams.get('data');
   await open({ me: pair.from, data });
@@ -139,16 +144,20 @@ try {
   console.log('ok a payer without a trust path is told what to do');
 
   // A share bigger than what Circles can move between this pair right now: the page offers the part that works.
-  const most = payable(10n ** 30n, await reach(pair.from, pair.to));
+  const most = await new CirclesRpc('https://rpc.aboutcircles.com/').pathfinder.findMaxFlow({ from: pair.from, to: pair.to, useWrappedBalances: true });
   const large = most + 100n * 10n ** 18n;
   if (most > 0n && large < 10n ** 24n) {
     const big = encodeBill({ to: pair.to, share: large - (large % 10n ** 16n), people: 2, id: '00000000000000c1', title: 'Cabin weekend' });
     await open({ me: pair.from, data: big });
     await until(`return / of /.test($('pay').textContent) && !$('pay').disabled`, 'part payment offered');
-    console.log('ok button:', await app(`return $('pay').textContent`), '| pathfinder:', formatCrc(most));
+    console.log('ok button:', await app(`return $('pay').textContent`), '| all paths together:', formatCrc(most));
     await app(`$('pay').click()`);
     await until(`return $('status').textContent.includes('mock host: rejected')`, 'part payment request');
-    assert.ok((await run('window.sent.at(-1)')).some((t) => t.to.toLowerCase() === HUB.toLowerCase()));
+    const part = await run('window.sent.at(-1)');
+    assert.ok(part.some((t) => t.to.toLowerCase() === HUB.toLowerCase()));
+    // Without a limit on the path this was over 160,000 bytes and needed more gas than a block holds.
+    const bytes = part.reduce((n, t) => n + t.data.length / 2 - 1, 0);
+    assert.ok(bytes < 40_000, `part payment is ${bytes} bytes`);
     await until(`return !$('home').disabled && $('progress').textContent.includes('shares paid')`, 'idle again');
     await app(`$('status').textContent = ''; $('status').className = 'status hidden'`);
     await shot('host-6-part-payment');

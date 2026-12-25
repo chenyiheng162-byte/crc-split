@@ -375,7 +375,7 @@ test('without any path the button is off before the wallet opens; a failed check
   reachable = 0n;
   openLink(atob(core.encodeBill({ ...decodeBill(uneven), id: '00000000000000b2' }))); await settle();
   assert.equal($('pay').textContent, 'Pick your name first');
-  $('line').value = '0'; fire($('line'), 'change');
+  $('line').value = '0'; fire($('line'), 'change'); await settle();
   assert.equal($('pay').textContent, 'Cannot pay yet');
   assert.equal($('pay').disabled, true);
   assert.equal($('ask').classList.contains('hidden'), false);
@@ -405,5 +405,17 @@ test('the organizer checks a friend by name; the trust form is only filled in, n
   assert.match($('check-note').textContent, /No Circles account found/);
   setWallet(BEN);
   assert.ok($('check').classList.contains('hidden'));
+  reachable = null;
+});
+test('a friend who signs in after opening the bill gets the trust check before pressing Pay', async () => {
+  const CARL = '0x3333333333333333333333333333333333333333';
+  chainRows = []; reachable = 4n * E18;
+  setWallet(null); openLink(atob(core.encodeBill({ ...decodeBill(equal), id: '00000000000000b3' }))); await settle();
+  assert.equal($('pay').disabled, true);
+  setWallet(BEN); await settle();
+  assert.equal($('pay').textContent, 'Pay 4 of 10 CRC');
+  reachable = 0n;
+  setWallet(CARL); await settle();
+  assert.equal($('pay').textContent, 'Cannot pay yet');
   reachable = null;
 });
