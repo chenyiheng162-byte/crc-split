@@ -12,8 +12,8 @@
   <meta name="description" content="Split a bill in CRC. Friends open one link and pay their part inside Circles." />
   <title>CRC Split — share a bill in Circles</title>
   <link rel="icon" href="./logo.svg" />
-  <script type="module" crossorigin src="./assets/index-BNcGc-zq.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-BJxutAA_.css">
+  <script type="module" crossorigin src="./assets/index-DmtGsyaf.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-aBp8OJaX.css">
 </head>
 <body>
   <main>
@@ -69,6 +69,7 @@
       <a id="open" class="button hidden" target="_blank" rel="noreferrer">Open in Circles to pay</a>
       <p id="untested" class="muted hidden">New app, not yet tested with a real wallet payment. Check the amount and the recipient in your wallet before you confirm.</p>
       <p id="signin-hint" class="muted hidden">Already on Circles? Use the sign-in button Circles shows above this app.</p>
+      <p id="reach" class="muted hidden" aria-live="polite"></p>
       <button id="ask" type="button" class="secondary hidden">Copy a message for the organizer</button>
       <textarea id="ask-text" class="hidden" rows="5" readonly aria-label="Message for the organizer"></textarea>
       <button id="signup" type="button" class="secondary hidden">Create a free Circles account</button>
@@ -80,6 +81,16 @@
       <div class="row"><p id="progress"></p><button id="refresh" type="button" class="link">Refresh</button></div>
       <p id="open-shares" class="muted hidden"></p>
       <ul id="payers"></ul>
+      <details id="check" class="hidden">
+        <summary>Can a friend pay? Check before you send the link</summary>
+        <p class="muted">CRC moves along trust, so not everyone can pay everyone. This asks Circles now. Nothing is sent.</p>
+        <form id="check-form">
+          <label>Friend's Circles name or address <input id="check-name" maxlength="60" placeholder="Name or 0x…" autocomplete="off" /></label>
+          <button type="submit" class="secondary">Check</button>
+        </form>
+        <p id="check-note" class="muted" role="status"></p>
+        <ul id="check-list"></ul>
+      </details>
       <details id="allow" class="hidden">
         <summary>A friend cannot pay? Allow their CRC</summary>
         <p class="muted">Trusting an address means you accept that person's own CRC as payment for 30 days. Only add people you know.</p>
