@@ -3,8 +3,8 @@
 import assert from 'node:assert/strict';
 import { createPublicClient, http, parseAbiItem } from 'viem';
 import { gnosis } from 'viem/chains';
-import { HUB, decodeBill, streamedAmount } from '../src/core.js';
-import { buildPayment } from '../src/chain.js';
+import { HUB, decodeBill, encodeBill, formatCrc, payable, streamedAmount } from '../src/core.js';
+import { buildPayment, reach } from '../src/chain.js';
 import { openChrome, problems, serve } from './chrome.mjs';
 
 const server = await serve(`<!doctype html><meta name="viewport" content="width=device-width"><body style="margin:0"><iframe id="f" style="width:100%;height:100vh;border:0;display:block"></iframe><script>
@@ -74,6 +74,14 @@ try {
   assert.equal(trust.length, 1);
   assert.equal(trust[0].to, HUB);
   console.log('ok trust button sends one Hub call');
+  // The check reads the live trust graph: a payer who has paid this organizer before, and an address nobody trusts.
+  for (const [who, says, shotName] of [[pair.from, 'can pay a full share now', 'host-1b-friend-can-pay'], [stranger, 'cannot pay you yet', 'host-1c-friend-cannot-pay']]) {
+    await app(`$('status').textContent = ''; $('status').className = 'status hidden'; $('allow').open = false; $('check').open = true; $('check-name').value = '${who}'; $('check-form').requestSubmit();`);
+    await until(`return $('check-list').textContent.includes('${says}')`, `check says "${says}"`);
+    await app(`$('check-name').value = '0x1234000000000000000000000000000000abcdef'; for (const p of $('check-list').querySelectorAll('p')) p.textContent = p.className ? '0x1234000000000000000000000000000000abcdef' : p.textContent.replace(/^.*?(?= can)/, 'Friend');`);
+    await shot(shotName);
+  }
+  console.log('ok the organizer can check whether a friend can pay');
 
   const data = new URL(new URL(link).searchParams.get('url')).searchParams.get('data');
   await open({ me: pair.from, data });
@@ -124,14 +132,28 @@ try {
   console.log('ok an unmined payment is offered for checking, not for paying again');
 
   await open({ me: stranger, data });
-  await until(`return $('pay').textContent === 'Pay 0.01 CRC' && !$('pay').disabled`, 'stranger view');
-  await app(`$('pay').click()`);
-  await until(`return $('status').className.includes('error')`, 'no-path error');
-  console.log('stranger error:', await app(`return $('status').textContent`));
-  assert.ok((await app(`return $('status').textContent`)).includes('allow your address'));
+  await until(`return $('pay').textContent === 'Cannot pay yet' && $('pay').disabled`, 'stranger view');
+  assert.match(await app(`return $('reach').textContent`), /finds no way to move your CRC/);
   assert.equal(await app(`return $('ask').classList.contains('hidden')`), false);
   await shot('host-4-no-trust-path');
   console.log('ok a payer without a trust path is told what to do');
+
+  // A share bigger than what Circles can move between this pair right now: the page offers the part that works.
+  const most = payable(10n ** 30n, await reach(pair.from, pair.to));
+  const large = most + 100n * 10n ** 18n;
+  if (most > 0n && large < 10n ** 24n) {
+    const big = encodeBill({ to: pair.to, share: large - (large % 10n ** 16n), people: 2, id: '00000000000000c1', title: 'Cabin weekend' });
+    await open({ me: pair.from, data: big });
+    await until(`return / of /.test($('pay').textContent) && !$('pay').disabled`, 'part payment offered');
+    console.log('ok button:', await app(`return $('pay').textContent`), '| pathfinder:', formatCrc(most));
+    await app(`$('pay').click()`);
+    await until(`return $('status').textContent.includes('mock host: rejected')`, 'part payment request');
+    assert.ok((await run('window.sent.at(-1)')).some((t) => t.to.toLowerCase() === HUB.toLowerCase()));
+    await until(`return !$('home').disabled && $('progress').textContent.includes('shares paid')`, 'idle again');
+    await app(`$('status').textContent = ''; $('status').className = 'status hidden'`);
+    await shot('host-6-part-payment');
+    console.log('ok a payer Circles can only partly reach can pay that part');
+  } else console.log('skipped part payment: this pair can move', formatCrc(most), 'CRC');
 
   await open({ data });
   await until(`return !$('signup').classList.contains('hidden') && !$('signin-hint').classList.contains('hidden')`, 'signup button');

@@ -45,3 +45,5 @@ dialog::backdrop { background:#0008; }
 #how li { margin:6px 0; }
 .family { margin-top:16px; }
 #how { margin-top:20px; }
+#check-list p { margin:0; }
+#check-note:empty { display:none; }

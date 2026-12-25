@@ -2,7 +2,7 @@
 import { CirclesRpc } from '@aboutcircles/sdk-rpc';
 import { TransferBuilder } from '@aboutcircles/sdk-transfers';
 import { circlesConfig, encodeCrcV2TransferData } from '@aboutcircles/sdk-utils';
-import { createPublicClient, http, hexToBytes, getAddress, parseAbi, TransactionReceiptNotFoundError } from 'viem';
+import { createPublicClient, http, hexToBytes, getAddress, isAddress, parseAbi, TransactionReceiptNotFoundError } from 'viem';
 import { gnosis } from 'viem/chains';
 import { HUB, addPayments, collectPayments, ownPayments, reference } from './core.js';
 
@@ -31,6 +31,15 @@ export async function buildPayment(from, bill, amount = bill.share, line = null)
     txData,
   });
   return txs.map((t) => ({ to: t.to, data: t.data, value: `0x${(t.value ?? 0n).toString(16)}` }));
+}
+
+/** The most CRC Circles can move from `from` to `to` right now, with the same options as buildPayment. Read-only. */
+export const reach = (from, to) => rpc.pathfinder.findMaxFlow({ from: getAddress(from), to: getAddress(to), useWrappedBalances: true });
+
+/** People whose Circles profile matches a name. Names are not unique, so callers must show the address. */
+export async function findPeople(name, limit = 5) {
+  const { results } = await rpc.profile.searchByAddressOrName(name, limit, null, ['CrcV2_RegisterHuman']);
+  return results.filter((p) => isAddress(p.address ?? '')).slice(0, limit).map((p) => ({ address: getAddress(p.address), name: p.name || 'No name' }));
 }
 
 /** Unix time until which `truster` accepts the CRC of `trustee`; 0 if never trusted. */

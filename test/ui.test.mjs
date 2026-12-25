@@ -20,7 +20,7 @@ const copied = [];
 for (const [k, value] of Object.entries({ window, document: window.document, location: window.location, localStorage: window.localStorage, Option, navigator: { clipboard: { writeText: async (t) => copied.push(t) } } }))
   Object.defineProperty(globalThis, k, { value, configurable: true });
 
-let setWallet, openLink, chainRows = [], chainDown = false, onRead = null, slow = false, pathless = false, noHash = false, unclear = [], known = true, inHost = true, names = {};
+let setWallet, openLink, chainRows = [], chainDown = false, onRead = null, slow = false, pathless = false, noHash = false, unclear = [], known = true, inHost = true, names = {}, reachable = null, people = [];
 let trustedUntil = 0n, trustLogs = [];
 const sent = [];
 const amounts = new Map(); // tx hash -> amount moved
@@ -39,7 +39,9 @@ mock.module('../src/chain.js', { namedExports: {
   },
   buildPayment: async (from, b, amount, line) => { if (pathless) throw new Error('No valid transfer path found'); return [{ from, amount, line }]; },
   waitReceipt: async (tx) => { if (slow) throw new Error('Timed out'); return { transactionHash: tx, status: 'success', logs: trustLogs }; },
-  trustExpiry: async () => trustedUntil } });
+  trustExpiry: async () => trustedUntil,
+  reach: async () => { if (reachable instanceof Error) throw reachable; return reachable; },
+  findPeople: async () => people } });
 mock.module('../src/core.js', { namedExports: { ...core, streamedAmount: (receipt) => amounts.get(receipt.transactionHash) } });
 console.error = () => {};
 let tick;
@@ -342,4 +344,66 @@ test('a payer who comes straight from a link is told the app is untested; the or
   assert.equal(hidden(), true);
   $('home').click();
   assert.equal(hidden(), true);
+});
+test('a payer Circles can only partly reach is offered that part, then the rest', async () => {
+  chainRows = []; pathless = false; reachable = 4n * E18 + 5n * 10n ** 15n;
+  setWallet(BEN); openLink(atob(core.encodeBill({ ...decodeBill(equal), id: '00000000000000b1' }))); await settle();
+  assert.equal($('pay').textContent, 'Pay 4 of 10 CRC');
+  assert.match($('reach').textContent, /can move 4 of your 10 CRC/);
+  $('ask').click(); await settle();
+  assert.match(copied.at(-1), /could pay only 4 CRC/);
+  $('pay').click(); await settle();
+  assert.equal(sent.at(-1).amount, 4n * E18);
+  assert.equal($('pay').textContent, 'Pay 4 of 6 CRC');
+  reachable = 50n * E18;
+  $('refresh').click(); await settle();
+  assert.equal($('pay').textContent, 'Pay 6 CRC');
+  assert.ok($('reach').classList.contains('hidden') && $('ask').classList.contains('hidden'));
+  // Less can move than the button said: nothing is sent until the payer has seen the new amount.
+  reachable = 2n * E18;
+  const before = sent.length;
+  $('pay').click(); await settle();
+  assert.equal(sent.length, before);
+  assert.match($('status').textContent, /can move 2 CRC.*Nothing was sent/);
+  assert.equal($('pay').textContent, 'Pay 2 of 6 CRC');
+  // More can move than the button said: the amount on the button is what goes out.
+  reachable = 50n * E18;
+  $('pay').click(); await settle();
+  assert.equal(sent.at(-1).amount, 2n * E18);
+});
+test('without any path the button is off before the wallet opens; a failed check does not block paying', async () => {
+  reachable = 0n;
+  openLink(atob(core.encodeBill({ ...decodeBill(uneven), id: '00000000000000b2' }))); await settle();
+  assert.equal($('pay').textContent, 'Pick your name first');
+  $('line').value = '0'; fire($('line'), 'change');
+  assert.equal($('pay').textContent, 'Cannot pay yet');
+  assert.equal($('pay').disabled, true);
+  assert.equal($('ask').classList.contains('hidden'), false);
+  reachable = new Error('down');
+  $('refresh').click(); await settle();
+  assert.equal($('pay').textContent, 'Pay 12.5 CRC');
+  assert.equal($('pay').disabled, false);
+  reachable = null;
+});
+test('the organizer checks a friend by name; the trust form is only filled in, never sent', async () => {
+  setWallet(ORG); openLink(atob(equal)); await settle();
+  assert.equal($('check').classList.contains('hidden'), false);
+  const before = sent.length;
+  people = [{ address: BEN, name: '<b>Ben</b>' }, { address: ORG, name: 'Me' }]; reachable = 3n * E18;
+  $('check-name').value = 'ben'; fire($('check-form'), 'submit'); await settle();
+  assert.equal($('check-list').children.length, 1); // not the organizer
+  assert.equal($('check-list').querySelector('b'), null); // a profile name is text, not HTML
+  assert.match($('check-list').textContent, /up to 3 CRC/);
+  assert.ok($('check-list').textContent.includes(BEN));
+  $('check-list').querySelector('button').click();
+  assert.equal($('friend').value, BEN);
+  assert.equal(sent.length, before);
+  reachable = 10n * E18; fire($('check-form'), 'submit'); await settle();
+  assert.match($('check-list').textContent, /can pay a full share now/);
+  assert.equal($('check-list').querySelector('button'), null);
+  people = []; fire($('check-form'), 'submit'); await settle();
+  assert.match($('check-note').textContent, /No Circles account found/);
+  setWallet(BEN);
+  assert.ok($('check').classList.contains('hidden'));
+  reachable = null;
 });

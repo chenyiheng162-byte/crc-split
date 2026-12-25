@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { encodeAbiParameters, encodeEventTopics, parseAbi, decodeFunctionData } from 'viem';
 import { encodeCrcV2TransferData } from '@aboutcircles/sdk-utils';
-import { HUB, splitShare, newBillId, encodeBill, decodeBill, shareLink, annotationText, streamedAmount, collectPayments, reference, trustTx, parseLines, remaining, addPayments, summary, reminder, openShares, formatCrc, isDemoAddress, ownPayments } from '../src/core.js';
+import { HUB, splitShare, newBillId, encodeBill, decodeBill, shareLink, annotationText, streamedAmount, collectPayments, reference, trustTx, parseLines, remaining, addPayments, summary, reminder, openShares, formatCrc, isDemoAddress, ownPayments, payable, canPayText, largestOpen, pathRequest } from '../src/core.js';
 
 const A = '0x000000000000000000000000000000000000dEaD';
 const B = '0x1111111111111111111111111111111111111111';
@@ -188,4 +188,24 @@ test('a payment this device sent counts before the indexer lists it, once, and o
   assert.deepEqual(await ownPayments(uneven, [], [lost], find, known, 3600_000), { found: [], waiting: [], lost: [lost] });
   for (seenByNode of [true, null]) assert.deepEqual((await ownPayments(uneven, [], [lost], find, known, 3600_000)).waiting, [lost]);
   await assert.rejects(ownPayments(uneven, [], [lost], async () => { throw new Error('down'); }, known, 1000));
+});
+test('a payer is asked for no more than Circles can move, in whole cents', () => {
+  assert.equal(payable(12n * E18, null), 12n * E18); // unknown: nothing is held back
+  assert.equal(payable(12n * E18, 12n * E18), 12n * E18);
+  assert.equal(payable(12n * E18, 8n * E18 + 19n * 10n ** 15n), 8n * E18 + 10n ** 16n);
+  assert.equal(payable(12n * E18, 9n * 10n ** 15n), 0n);
+});
+test('the check for a friend says what they can pay and what not', () => {
+  assert.equal(canPayText(bill, 'Eva', 30n * E18), 'Eva can pay a full share now (30 CRC).');
+  assert.match(canPayText(bill, 'Eva', 8n * E18), /up to 8 CRC from Eva.*part of the 30 CRC share/);
+  assert.match(canPayText(bill, 'Eva', 10n ** 15n), /cannot pay you yet/);
+  const two = { to: A, id: bill.id, title: '', lines: [{ name: 'Ana', amount: 5n * E18 }, { name: 'Ben', amount: 20n * E18 }] };
+  assert.equal(canPayText(two, 'Eva', 20n * E18), 'Eva can pay any open share on this bill now.');
+  assert.match(canPayText(two, 'Eva', 6n * E18), /covers Ana, not the other/);
+  assert.match(canPayText(two, 'Eva', 2n * E18), /part of any open share/);
+  const ben = addPayments(two, [], [{ from: B, line: 1, amount: 20n * E18, tx: '0x1' }]);
+  assert.equal(canPayText(two, 'Eva', 6n * E18, ben), 'Eva can pay Ana now (5 CRC).');
+  assert.equal(largestOpen(two, ben), 5n * E18);
+  assert.match(canPayText(two, 'Eva', 0n, addPayments(two, ben, [{ from: B, line: 0, amount: 5n * E18, tx: '0x2' }])), /Everyone has paid/);
+  assert.match(pathRequest(bill, B, 'L', 8n * E18), /could pay only 8 CRC/);
 });

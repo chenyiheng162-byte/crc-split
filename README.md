@@ -6,14 +6,14 @@ Split a bill in CRC, in equal shares or a different amount per person. The organ
 
 **[Try the demo](https://chenyiheng162-byte.github.io/crc-split/?demo=1)** (eight taps, no wallet) or **[watch it](https://chenyiheng162-byte.github.io/crc-split/demo.mp4)** (50 seconds, no sound). All people and payments in it are made up and nothing is sent.
 
-<img src="screenshots/organizer.png" width="260" alt="Organizer view"> <img src="screenshots/pick-a-name.png" width="260" alt="Payer picks a name"> <img src="screenshots/demo.png" width="260" alt="Demo mode">
+<img src="screenshots/organizer.png" width="260" alt="Organizer view"> <img src="screenshots/pick-a-name.png" width="260" alt="Payer picks a name"> <img src="screenshots/can-pay.png" width="260" alt="Checking whether a friend can pay"> <img src="screenshots/demo.png" width="260" alt="Demo mode">
 
 ## Use it
 1. [Open CRC Split in Circles](https://circles.gnosis.io/playground?url=https%3A%2F%2Fchenyiheng162-byte.github.io%2Fcrc-split%2F) and sign in.
 2. Create a bill. Copy the link or show the QR code.
 3. A friend opens it in Circles, checks the amount and the recipient, and pays. The payment shows up on your bill.
 
-A real payment needs two Circles accounts, because you cannot pay your own bill. If Circles finds no trust path between them, the page explains how to allow the friend's CRC.
+With one account you can already make a bill and use "Can a friend pay?" on it, which asks the live trust graph and sends nothing. A real payment needs two Circles accounts, because you cannot pay your own bill. If Circles finds no trust path between them, the page explains how to allow the friend's CRC.
 
 ## How it uses Circles
 - Runs as a mini app in the Circles host (`@aboutcircles/miniapp-sdk`). The host wallet signs; the app holds no keys.
@@ -21,6 +21,8 @@ A real payment needs two Circles accounts, because you cannot pay your own bill.
 - Each payment carries a CrcV2 transfer annotation `split:<bill id>`, or `split:<bill id>:<line>` on a bill with different amounts.
 - "Paid" is counted only from the Hub `StreamCompleted` event of the annotated transaction, so a note alone cannot mark anyone as paid. The app has no server of its own. It reads payments through the public Circles endpoint, so the list is only as quick as that endpoint.
 - A visitor without an account can open the host's create-account dialog from the bill page.
+- The Circles pathfinder is asked how much can move from the payer to the organizer (`findMaxFlow`) before the payer presses Pay. If that is less than the share, the button offers the part that works.
+- The organizer can look up a friend by Circles name or address and see whether they can pay, before sending the link. Read-only.
 - If there is no trust path, the payer is shown their address, and the organizer can trust it for 30 days (`Hub.trust`), with a plain-language warning first.
 
 ## Similar apps
@@ -33,6 +35,8 @@ Bill splitting in CRC is not a new idea. Circles Garage lists SplitCircles and C
 - Two people paying the same share at the same moment can still overpay it.
 - If the wallet reports an error for a payment that did go out, the app only learns about it from the chain. It reads the chain before every payment, but the indexer can be some seconds behind.
 - A bill link is not signed. Someone who edits a link before passing it on can change the recipient, so check the name and address on the page.
+- The "can pay" answers are a snapshot. Balances and trust change, and the pathfinder does not say whether trust or balance is the limit.
+- Circles names are not unique, so the check shows the full address of each match (at most five).
 - Payments made by plain ERC-20 wrapper transfers, outside this app, are not counted.
 - Signing has only been exercised against a mock host and `eth_call` simulation, not yet with a real wallet.
 
@@ -47,6 +51,11 @@ npm run video       # records public/demo.mp4 from the demo (needs ffmpeg)
 npm run dev         # preview
 npm run build
 ```
+
+## New in 0.4
+- **Can a friend pay?** The organizer types a Circles name or address and sees whether that person can pay a share now, before the link goes out. If not, the address can be put into the "allow" form in one tap.
+- **Pay the part that works:** a payer whose share is larger than what Circles can move is offered the possible part ("Pay 8 of 12 CRC") and asked for the rest later. In 0.3 the payment failed with a technical message.
+- **No dead button:** a payer without any trust path sees that before pressing Pay, with the message for the organizer right there.
 
 ## New in 0.3.2
 - Inside Circles but signed out, the form says where to sign in before you create a bill. It used to say "Open this app inside Circles", which was no help there.

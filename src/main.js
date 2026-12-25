@@ -1,7 +1,7 @@
 import * as sdk from '@aboutcircles/miniapp-sdk';
 import QRCode from 'qrcode';
 import { getAddress, isAddress } from 'viem';
-import { splitShare, parseLines, formatCrc, newBillId, encodeBill, decodeBill, shareLink, streamedAmount, trustTx, trustSet, remaining, summary, reminder, openShares, pathRequest, isDemoAddress, TRUST_DAYS } from './core.js';
+import { splitShare, parseLines, formatCrc, newBillId, encodeBill, decodeBill, shareLink, streamedAmount, trustTx, trustSet, remaining, summary, reminder, openShares, pathRequest, payable, canPayText, largestOpen, isDemoAddress, TRUST_DAYS } from './core.js';
 import * as chain from './chain.js';
 import { demoWallet, guideStep, friends, ORGANIZER, SAMPLE } from './demo.js';
 
@@ -20,6 +20,7 @@ let paid = null; // last payments read from the chain; null = not read yet
 let failed = false; // the last read of the chain did not work
 let reads = 0;
 let noPath = null; // the bill and payer for which no trust path was found
+let reach = null; // { bill, from, most }: the most Circles can move from this payer to this organizer
 let waiting = []; // payments sent from this device that have no receipt yet
 
 /** Lists in localStorage. It may be blocked inside an iframe; values then live for this visit only, as in the demo. */
@@ -85,6 +86,21 @@ function due() {
   return remaining(bill, paid, me, chosenLine());
 }
 
+/** The most that can move for the bill and payer on screen, or null while unknown. */
+const reachNow = () => (reach && reach.bill === bill && reach.from === me ? reach.most : null);
+
+/** Asks the pathfinder before the payer presses Pay. If it cannot be read, paying works as it would without it. */
+async function readReach() {
+  const b = bill, from = me;
+  if (!from || from === b.to) return null;
+  const most = await io.reach(from, b.to).catch(() => null);
+  if (bill === b && me === from) {
+    reach = { bill: b, from, most };
+    refreshButtons();
+  }
+  return most;
+}
+
 function fillLines() {
   const keep = $('line').value;
   const first = new Option('Pick your name', '');
@@ -135,7 +151,7 @@ function refreshButtons() {
   $('open').classList.toggle('hidden', !bill || !outside);
   $('who').classList.toggle('hidden', !bill?.lines || own || !me);
   $('share').classList.toggle('hidden', !own);
-  $('allow').classList.toggle('hidden', !own || DEMO);
+  for (const id of ['allow', 'check']) $(id).classList.toggle('hidden', !own || DEMO);
   for (const id of ['signup', 'signin-hint']) $(id).classList.toggle('hidden', Boolean(me) || outside);
   // Payers arrive straight from a link and never see the start page, so they get its warning here.
   $('untested').classList.toggle('hidden', !bill || own || DEMO || due() === 0n);
@@ -145,15 +161,22 @@ function refreshButtons() {
   $('how').classList.toggle('hidden', !outside);
   $('create-signin').classList.toggle('hidden', Boolean(me) || outside);
   $('home').disabled = busy;
-  const stuck = Boolean(noPath && noPath.bill === bill && noPath.from === me && due() !== 0n);
+  const left = due();
+  const now = left ? payable(left, reachNow()) : left;
+  const partial = Boolean(left && now < left);
+  const stuck = Boolean(partial || (noPath && noPath.bill === bill && noPath.from === me && left !== 0n));
   $('ask').classList.toggle('hidden', !stuck);
   if (!stuck) $('ask-text').classList.add('hidden');
   $('line').disabled = busy;
   const unsure = me && bill && myWaiting();
-  const left = due();
-  $('pay').disabled = !me || busy || (!left && !unsure);
+  $('reach').classList.toggle('hidden', !partial || Boolean(unsure));
+  $('reach').textContent = !partial ? ''
+    : now ? `Circles can move ${formatCrc(now)} of your ${formatCrc(left)} CRC to the organizer now. Pay that part, and the page asks for the rest later. To pay more, get more CRC or ask the organizer to allow yours.`
+    : 'Circles finds no way to move your CRC to the organizer yet, or your account has none. The button below copies a message with your address, so they can allow your CRC. Then press Refresh.';
+  $('pay').disabled = !me || busy || (!now && !unsure);
   $('pay').textContent = !me ? 'Sign in to Circles to pay'
     : unsure ? 'Check my last payment'
+    : partial ? (now ? `Pay ${formatCrc(now)} of ${formatCrc(left)} CRC` : 'Cannot pay yet')
     : left ? `Pay ${formatCrc(left)} CRC`
     : left === 0n ? 'Paid ✓'
     : paid && bill?.lines ? 'Pick your name first'
@@ -197,6 +220,7 @@ async function refresh({ quiet = false } = {}) {
     failed = false;
     if (bill.lines) fillLines();
     refreshButtons();
+    if (me && me !== bill.to) readReach();
     const shown = bill;
     const s = summary(bill, list);
     $('progress').textContent = `${s.paid} of ${s.total} shares paid${truncated ? ' (only recent history checked)' : ''}`;
@@ -277,6 +301,7 @@ $('pay').addEventListener('click', async () => {
   if (!me || !bill || busy) return;
   // Everything below uses this snapshot: the host can swap the bill or the wallet while we wait.
   const b = bill, from = me, line = chosenLine(), shown = due(), last = myWaiting();
+  const offer = shown ? payable(shown, reachNow()) : shown; // the amount on the button
   const check = () => { if (bill !== b || me !== from) throw new Error('The bill or the account changed, so nothing was sent.'); };
   busy = true;
   noPath = null;
@@ -301,9 +326,12 @@ $('pay').addEventListener('click', async () => {
       if (!amount) throw new Error('This share is already paid. Nothing was sent.');
       if (amount !== shown) throw new Error(`The open amount is now ${formatCrc(amount)} CRC. Nothing was sent. Check it and press Pay again.`);
       status('Finding a trust path…');
-      const txs = await io.buildPayment(from, b, amount, line);
+      const most = payable(amount, await readReach());
       check();
-      status(`Confirm in your wallet: ${formatCrc(amount)} CRC to ${short(b.to)}${b.lines ? ` for ${b.lines[line].name}` : ''}.`);
+      if (most < offer) throw new Error(most ? `Circles can move ${formatCrc(most)} CRC to the organizer now, less than the button said. Nothing was sent. Check it and press Pay again.` : 'No valid transfer path found');
+      const txs = await io.buildPayment(from, b, offer, line);
+      check();
+      status(`Confirm in your wallet: ${formatCrc(offer)} CRC to ${short(b.to)}${b.lines ? ` for ${b.lines[line].name}` : ''}.`);
       const tx = (await io.sendTransactions(txs))?.at(-1);
       if (!tx) throw new Error('The wallet did not return a transaction id. Wait a minute, press Refresh and check the list before you pay again.');
       const p = { from, line, tx, at: Date.now() };
@@ -311,7 +339,7 @@ $('pay').addEventListener('click', async () => {
       await confirm(b, p);
     }
   } catch (e) {
-    const blocked = /transfer path/i.test(e.message);
+    const blocked = /transfer path|insufficient balance for transfer/i.test(e.message);
     if (blocked) {
       noPath = { bill: b, from };
       refreshButtons(); // show the message button together with the error
@@ -354,7 +382,7 @@ $('remind').addEventListener('click', () => {
   if (!paid) return status('Still reading the chain. Try again in a moment.');
   return copyText(reminder(bill, paid, $('link').value), $('remind-text'), 'Reminder copied. Paste it into the group chat.');
 });
-$('ask').addEventListener('click', () => copyText(pathRequest(bill, noPath.from, $('link').value), $('ask-text'), 'Message copied. Send it to the organizer.'));
+$('ask').addEventListener('click', () => copyText(pathRequest(bill, me, $('link').value, payable(due() ?? 0n, reachNow() ?? 0n) || null), $('ask-text'), 'Message copied. Send it to the organizer.'));
 $('signup').addEventListener('click', async () => {
   try {
     await io.requestCreateAccount();
@@ -391,6 +419,47 @@ $('allow-form').addEventListener('submit', async (ev) => {
     busy = false;
     $('allow-button').disabled = false;
     refreshButtons();
+  }
+});
+// Organizer: ask the trust graph whether someone can pay, before the link goes out. Reads only.
+let search = 0;
+$('check-form').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  if (!me || !bill) return;
+  const turn = ++search, b = bill, to = me, text = $('check-name').value.trim();
+  const note = (t) => { $('check-note').textContent = t; };
+  const current = () => turn === search && bill === b && me === to;
+  $('check-list').replaceChildren();
+  if (text.length < 2) return note('Type a Circles name or paste an address.');
+  note('Looking them up…');
+  try {
+    const found = isAddress(text) ? [{ address: getAddress(text), name: (await io.profileName(text)) || short(text) }] : await io.findPeople(text);
+    if (!current()) return;
+    const people = found.filter((p) => p.address !== to);
+    if (!people.length) return note(found.length ? 'That is your own account.' : 'No Circles account found with that name. Ask your friend for their address.');
+    note(people.length > 1 ? 'Names are not unique. Compare the address with your friend.' : '');
+    for (const p of people) {
+      const li = document.createElement('li'), answer = document.createElement('p'), address = document.createElement('p');
+      answer.textContent = `${p.name}: checking…`;
+      address.textContent = p.address;
+      address.className = 'mono muted';
+      li.append(answer, address);
+      $('check-list').append(li);
+      const most = await io.reach(p.address, to).catch(() => null);
+      if (!current()) return;
+      answer.textContent = most === null ? `${p.name}: could not be checked. Try again in a moment.` : canPayText(b, p.name, most, paid ?? []);
+      if (most === null || most >= largestOpen(b, paid ?? [])) continue;
+      const use = document.createElement('button');
+      use.type = 'button';
+      use.className = 'link';
+      use.textContent = 'Allow their CRC…';
+      // Only fills in the address: the trust form keeps its own warning and button.
+      use.addEventListener('click', () => { $('friend').value = p.address; $('allow').open = true; $('friend').focus(); });
+      li.append(use);
+    }
+  } catch (e) {
+    if (current()) note('Could not reach Circles. Try again in a moment.');
+    console.error(e);
   }
 });
 $('copy').addEventListener('click', async () => {
@@ -491,6 +560,10 @@ function load(b) {
   $('line').replaceChildren();
   $('payers').replaceChildren();
   $('open-shares').classList.add('hidden');
+  search++;
+  $('check-name').value = '';
+  $('check-note').textContent = '';
+  $('check-list').replaceChildren();
   noteOwn();
   showBill();
 }

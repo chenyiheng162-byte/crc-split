@@ -249,6 +249,29 @@ export function remaining(bill, list, payer, line = null) {
   return ((left + CENT - 1n) / CENT) * CENT; // whole cents, so one payment can always close the share
 }
 
+/**
+ * How much of `left` can be paid now, in whole cents. `reach` = the most Circles can move from the payer to the
+ * organizer, or null when that could not be read; then nothing is held back and the wallet step decides.
+ */
+export function payable(left, reach) {
+  if (reach === null || reach >= left) return left;
+  return reach - (reach % CENT);
+}
+
+/** The biggest share still open: whoever can pay this can pay any of them. */
+export const largestOpen = (bill, list) => (bill.lines ? summary(bill, list).open.reduce((m, x) => (x.amount > m ? x.amount : m), 0n) : bill.share);
+
+/** Tells the organizer whether `name` can pay on this bill now. `list` = the payments read so far. */
+export function canPayText(bill, name, reach, list = []) {
+  const open = bill.lines ? summary(bill, list).open : [{ name: '', amount: bill.share }];
+  if (!open.length) return 'Everyone has paid, so nothing is open on this bill.';
+  if (payable(MAX_CRC, reach) === 0n) return `${name} cannot pay you yet: Circles finds no way to move their CRC to you, or they have none.`;
+  const enough = open.filter((x) => reach >= x.amount);
+  if (enough.length === open.length) return bill.lines && open.length > 1 ? `${name} can pay any open share on this bill now.` : `${name} can pay ${bill.lines ? open[0].name : 'a full share'} now (${formatCrc(open[0].amount)} CRC).`;
+  const most = `Circles can move up to ${formatCrc(payable(MAX_CRC, reach))} CRC from ${name} to you now.`;
+  return enough.length ? `${most} That covers ${enough.map((x) => x.name).join(', ')}, not the other open shares.` : `${most} That is a part of ${bill.lines ? 'any open share' : `the ${formatCrc(bill.share)} CRC share`}.`;
+}
+
 export function summary(bill, list) {
   const total = bill.lines ? bill.lines.length : bill.people - 1;
   if (!bill.lines) return { paid: Math.min(list.filter((p) => p.full).length, total), total, open: [] };
@@ -264,8 +287,9 @@ export function openShares(bill, list) {
 }
 
 /** Message a payer can send when Circles finds no path to the organizer. The full address is what the organizer needs. */
-export function pathRequest(bill, payer, link) {
-  return `I could not pay my part of "${bill.title || 'Shared bill'}" yet: Circles found no way to move my CRC to you. If you know me, open the bill, tap "A friend cannot pay? Allow their CRC" and paste my address:\n${payer}\n${link}`;
+export function pathRequest(bill, payer, link, part = null) {
+  const why = part ? `could pay only ${formatCrc(part)} CRC of my part of "${bill.title || 'Shared bill'}" now: Circles cannot move more from me to you` : `could not pay my part of "${bill.title || 'Shared bill'}" yet: Circles found no way to move my CRC to you`;
+  return `I ${why}. If you know me, open the bill, tap "A friend cannot pay? Allow their CRC" and paste my address:\n${payer}\n${link}`;
 }
 
 /** Plain-text reminder the organizer can paste into a group chat. */

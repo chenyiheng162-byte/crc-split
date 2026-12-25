@@ -58,6 +58,7 @@ export function demoWallet(ask, delay = 700) {
     onWalletChange: (f) => { watchers.push(f); f(ORGANIZER.address); },
     become: (address) => watchers.forEach((f) => f(address)),
     profileName: async (address) => (address === ORGANIZER.address ? `${ORGANIZER.name}, made-up account` : null),
+    reach: async () => null, // the demo has no trust graph to ask
     payments: async (bill) => ({ list: addPayments(bill, [], rows.filter((r) => r.bill === bill.id)), truncated: false, unclear: [], waiting: [], lost: [] }),
     buildPayment: async (from, bill, amount, line = null) => { await wait(); return [{ from, bill, amount, line }]; },
     sendTransactions: async ([tx]) => {
